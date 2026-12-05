@@ -1,0 +1,7 @@
+# Slurm only, reusing the munge and slurm roles from $SLURM_INFRA (read-only).
+- name: nf-doctor dev cluster
+  hosts: slurm_controller:slurm_compute
+  become: true
+  roles:
+    - munge
+    - slurm

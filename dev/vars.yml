@@ -1,0 +1,5 @@
+slurm_cluster_name: nfd
+slurm_partition: main
+slurm_max_time: "01:00:00"
+slurm_cpus_reserved: 0
+slurm_memory_reserved_mb: 0
