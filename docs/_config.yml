@@ -1,0 +1,13 @@
+title: nf-doctor
+# Set explicitly so the build does not need the Pages API.
+url: https://muratcanozdemir.github.io
+baseurl: /nf-doctor
+repository: muratcanozdemir/nf-doctor
+description: Checks a Slurm site before a Nextflow run, and explains failures after one.
+theme: jekyll-theme-primer
+plugins:
+  - jekyll-relative-links
+  - jekyll-optional-front-matter
+relative_links:
+  enabled: true
+  collections: false

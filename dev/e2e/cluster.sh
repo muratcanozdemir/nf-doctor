@@ -1,0 +1,144 @@
+#!/usr/bin/env bash
+# Runs as alice on nfd-node1. Phases that need root on the cluster are driven by ../e2e.sh.
+# Functions here are run through expect, which shellcheck cannot follow.
+# shellcheck disable=SC2317,SC2329,SC2001
+set -uo pipefail
+D=/shared/alice/e2e
+cd "$D" || exit 1
+fails=0
+
+# expect NAME STATUS REGEX... -- COMMAND
+expect() {
+  local name=$1 want=$2 out status; shift 2
+  local patterns=()
+  while [[ $1 != -- ]]; do patterns+=("$1"); shift; done
+  shift
+  out=$("$@" </dev/null 2>&1); status=$?
+  local bad=''
+  [[ $status == "$want" ]] || bad="exit $status, want $want"
+  for p in "${patterns[@]}"; do
+    if [[ $p == '!'* ]]; then ! grep -qE -- "${p:1}" <<<"$out" || bad+="; unwanted /${p:1}/"
+    else grep -qE -- "$p" <<<"$out" || bad+="; missing /$p/"; fi
+  done
+  if [[ -z $bad ]]; then echo "ok    $name"
+  else echo "FAIL  $name: $bad"; sed 's/^/      /' <<<"$out"; fails=$((fails + 1)); fi
+}
+
+nf() { # nf LOGNAME args...
+  local log=$1; shift
+  timeout 500 nextflow -c base.config -log "$log.log" run "$@" </dev/null >"$log.out" 2>&1
+}
+task() { nf "$1" main.nf --w "$1"; }
+explain() { nf-doctor explain -log "$1.log"; }
+preflight() { nf-doctor preflight -work "$D" "$@" | grep -v slurmstepd; return "${PIPESTATUS[0]}"; }
+wait_running() { until squeue -h -t R -n "$1" | grep -q .; do sleep 2; done; }
+
+case ${1:?phase} in
+tasks)
+  printf "process.executor='slurm'\n" > base.config
+  for w in oom bad noexec exit3 slow timeout big killed full flaky stubborn many ok; do task "$w"; done
+  cp ok.log first.log; nf cached main.nf --w ok -resume
+  printf "process.array=2\n" > array.config; nf array main.nf --w array -c array.config
+  printf "process.executor='local'\n" > local.config; nf local main.nf --w ok -c local.config
+  expect "out of memory"          1 'Ran out of memory' -- explain oom
+  expect "command not found"      1 'command was not found' -- explain bad
+  expect "not executable"         1 'could not be executed' -- explain noexec
+  expect "tool error"             1 'script exited 3' -- explain exit3
+  expect "pre-timeout signal"     1 'SIGUSR2' -- explain slow
+  expect "TIMEOUT state"          1 'Hit the time limit' 'slurm: TIMEOUT' -- explain timeout
+  expect "rejected submission"    1 'Slurm rejected' -- explain big
+  expect "killed, no .exitcode"   1 'signal 9' '.exitcode: missing' -- explain killed
+  expect "disk full"              1 'filesystem filled up' -- explain full
+  expect "recovered by retry"     0 'succeeded on retry' -- explain flaky
+  expect "retries exhausted"      1 'script exited 1' '!succeeded on retry' -- explain stubborn
+  expect "several failures"       1 'MANY \(2\)' 'MANY \(3\)' '!MANY \(1\) \(job' -- explain many
+  expect "success"                0 'No failed Slurm jobs' -- explain first
+  expect "all cached"             0 'all 1 tasks were cached' -- explain cached
+  expect "job array element"      1 'MANY \(2\) \(job [0-9]+_0\)' 'script exited 3' -- explain array
+  expect "local executor"         2 'none through Slurm' -- explain local
+  nf sleep main.nf --w sleep & run=$!
+  wait_running nf-SLEEPER
+  cp sleep.log running.log
+  expect "still running"          2 'still pending or running' -- explain running
+  scancel -n nf-SLEEPER; wait $run
+  expect "cancelled"              1 'job was cancelled' 'slurm: CANCELLED' -- explain sleep
+  sed 's/jobId: [0-9]*;/jobId: 1;/' exit3.log > stale.log
+  expect "reused job ID"          2 'another run' -- explain stale
+  ;;
+
+nodefail-start)
+  printf "process.executor='slurm'\nprocess.clusterOptions='-w nfd-node2'\n" > pin.config
+  printf "process.executor='slurm'\n" > base.config
+  nohup timeout 600 nextflow -c base.config -c pin.config -log nodefail.log run main.nf --w sleep </dev/null >nodefail.out 2>&1 &
+  until [[ $(squeue -h -t R -n nf-SLEEPER -o %N) == nfd-node2 ]]; do sleep 2; done
+  ;;
+nodefail-check)
+  expect "node failure" 1 'The node failed' 'slurm: NODE_FAIL' -- explain nodefail
+  ;;
+
+preflight)
+  rm -rf img; mkdir -p img "dir with space" "p%j" ro; chmod 500 ro
+  expect "healthy site"           0 'probe ran on nfd-node2' 'work directory .* is writable' '!FAIL' -- preflight -partition main
+  expect "too much memory"        1 'scheduler rejects' -- preflight -partition main -mem 900G
+  expect "too many CPUs"          1 'scheduler rejects' -- preflight -partition main -cpus 64
+  expect "over partition time"    1 'exceeds the partition limit' -- preflight -partition main -time 3:00:00
+  expect "garbage input"          1 'Invalid --mem' -- preflight -partition main -mem lots
+  expect "QOS limit"              1 'QOSMaxWallDurationPerJobLimit' -- preflight -partition main -qos tiny -time 30
+  expect "partition QOS"          1 'QOSMaxCpuPerJobLimit' -- preflight -partition limited -cpus 4
+  expect "unknown account"        1 'scheduler rejects' -- preflight -partition main -account nobody
+  expect "known account"          0 'scheduler accepts' -- preflight -partition main -account lab
+  expect "every partition"        0 'partition limited' 'partition main' 'partition short' -- preflight
+  expect "single-node partition"  0 'only node is this host' -- preflight -partition short
+  expect "unknown partition"      1 'could not submit' '!is the work directory shared' -- preflight -partition nope
+  expect "spaces in paths"        0 'dir with space is writable' -- nf-doctor preflight -partition main -work "$D/dir with space"
+  expect "percent in path"        0 'p%j is writable' -- nf-doctor preflight -partition main -work "$D/p%j"
+  expect "work dir not shared"    1 'is the work directory shared' -- nf-doctor preflight -partition main -work "$HOME"
+  expect "work dir missing"       2 'cannot write to the work directory' -- nf-doctor preflight -work /nonexistent
+  expect "work dir read-only"     2 'cannot write to the work directory' -- nf-doctor preflight -work "$D/ro"
+  expect "probe never starts"     2 'was cancelled' 'could not run' -- preflight -partition main -wait 1s
+  expect "no probe jobs left"     1 '' -- sh -c 'sleep 3; squeue -h -o %j | grep nfd-probe'
+
+  printf "process.executor='slurm'\napptainer.enabled=true\n" > nextflow.config
+  expect "25.10.0 bug, preflight" 1 '#6517' -- preflight -partition main -pipeline images.nf
+  nf bug images.nf
+  expect "25.10.0 bug, explain"   1 '#6517' -- explain bug
+  printf "apptainer.pullTimeout='5 min'\napptainer.cacheDir='%s/img'\n" "$D" >> nextflow.config
+  image() { sed -i "s|^params.image = .*|params.image = '$1'|" images.nf; }
+  image quay.io/biocontainers/does-not-exist:0.0
+  expect "image cannot be pulled" 1 'cannot pull' 'unauthorized' -- preflight -partition main -pipeline images.nf
+  nf pull images.nf
+  expect "failed pull, explain"   1 'could not pull' -- explain pull
+  image alpine:3.20
+  expect "image without bash"     1 'no usable /bin/bash' -- preflight -partition main -pipeline images.nf
+  image hello-world:latest
+  expect "image without shell"    1 'does not run here' -- preflight -partition main -pipeline images.nf
+  image alpine:3.20; cp /shared/bash-static . ; cp nextflow.config plain.config
+  echo "apptainer.runOptions='-B $D/bash-static:/bin/bash'" >> nextflow.config
+  expect "bash bound in"          0 'runs here and has /bin/bash' -- preflight -partition main -pipeline images.nf
+  cp plain.config nextflow.config; image ubuntu:24.04
+  expect "image pulls and runs"   0 'pulled ubuntu' 'runs here' -- preflight -partition main -pipeline images.nf
+  nf good images.nf
+  expect "image cached"           0 'already cached' -- preflight -partition main -pipeline images.nf
+  expect "cache not writable"     1 'is not writable on this host' -- preflight -partition main -pipeline images.nf -cache "$D/ro"
+  ;;
+
+examples)
+  rm -rf ex-cache ex-work; mkdir -p ex-cache ex-work
+  cd examples/failures || exit 1
+  example() { rm -rf .nextflow* work; timeout 500 nextflow run main.nf --case "$1" </dev/null >"$1.out" 2>&1; nf-doctor explain; }
+  expect "example: memory"   1 'Ran out of memory' -- example memory
+  expect "example: command"  1 'command was not found' -- example command
+  expect "example: time"     1 'SIGUSR2' -- example time
+  expect "example: retry"    0 'succeeded on retry' -- example retry
+  cd ../site || exit 1
+  sed -i "s|/shared/apptainer-cache|$D/ex-cache|" nextflow.config
+  printf "process HELLO { container 'ubuntu:24.04'; script: 'echo hello' }\nworkflow { HELLO() }\n" > main.nf
+  expect "example: launch"   0 'scheduler accepts' 'HELLO' -- ./launch.sh "$D/ex-work" main.nf
+  expect "launch is gated"   1 'is the work directory shared' '!executor >' -- ./launch.sh "$HOME" main.nf
+  ;;
+
+unavailable)
+  expect "no node available"      2 'was cancelled' -- preflight -partition main -wait 20s
+  ;;
+esac
+exit $((fails > 0))

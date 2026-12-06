@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -20,10 +21,14 @@ import (
 // DefaultWait is how long to wait for each probe job unless told otherwise.
 const DefaultWait = 2 * time.Minute
 
+// ErrIncomplete means nothing failed, but not everything could be checked.
+var ErrIncomplete = errors.New("some checks could not run")
+
 // Options are the inputs of a preflight check.
 type Options struct {
 	Work, Partitions, Mem, Time, Cache string
 	Pipeline, Profile                  string
+	Account, QOS                       string
 	CPUs                               int
 	Wait, PullTimeout                  time.Duration
 }
@@ -40,7 +45,7 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	partitions := strings.Split(o.Partitions, ",")
+	partitions := strings.FieldsFunc(o.Partitions, func(r rune) bool { return r == ',' || r == ' ' })
 	if o.Partitions == "" {
 		out, err := run(30*time.Second, "sinfo", "--noheader", "--format=%R")
 		if err != nil {
@@ -75,10 +80,22 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 	}
 	host, _, _ = strings.Cut(host, ".")
 
-	ok := true
+	// Options that decide which limits apply, for every sbatch call.
+	var as []string
+	if o.Account != "" {
+		as = append(as, "--account="+o.Account)
+	}
+	if o.QOS != "" {
+		as = append(as, "--qos="+o.QOS)
+	}
+
+	ok, skipped := true, false
 	report := func(status, msg string) {
-		if status == "FAIL" {
+		switch status {
+		case "FAIL":
 			ok = false
+		case "SKIP":
+			skipped = true
 		}
 		fmt.Fprintf(w, "  %-4s  %s\n", status, msg)
 	}
@@ -94,8 +111,8 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 			return false, err
 		}
 		runOptions = info.setting("runOptions")
-		if o.Cache == "" {
-			o.Cache = info.setting("cacheDir")
+		if o.Cache, err = cacheDir(o.Cache, info, work); err != nil {
+			return false, err
 		}
 		images := info.images
 		fmt.Fprintf(w, "images (pulled on %s, as Nextflow does)\n", host)
@@ -109,7 +126,7 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 		fmt.Fprintf(w, "partition %s\n", p)
 
 		// Ask the scheduler whether it would accept the largest request.
-		args := []string{"--test-only", "--partition=" + p}
+		args := append([]string{"--test-only", "--partition=" + p}, as...)
 		if o.CPUs > 0 {
 			args = append(args, "--cpus-per-task="+strconv.Itoa(o.CPUs))
 		}
@@ -119,7 +136,9 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 		if o.Time != "" {
 			args = append(args, "--time="+o.Time)
 		}
-		if out, err := run(30*time.Second, "sbatch", append(args, "--wrap=true")...); err != nil {
+		if out, err := run(30*time.Second, "sbatch", append(args, "--wrap=true")...); errors.Is(err, exec.ErrNotFound) {
+			return false, errors.New("sbatch is not on PATH: run this on a Slurm submit host")
+		} else if err != nil {
 			report("FAIL", "scheduler rejects the request: "+command.OneLine(out, err))
 		} else {
 			report("OK", "scheduler accepts the request: "+command.OneLine(out, nil))
@@ -131,7 +150,10 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 
 		log := filepath.Join(dir, p+".out")
 		probeArgs := []string{"--wait", "--parsable", "--partition=" + p,
-			"--job-name=nfd-probe-" + filepath.Base(dir), "--time=2", "--output=" + log}
+			"--job-name=nfd-probe-" + filepath.Base(dir), "--time=2",
+			// "%" starts a filename pattern in --output; "%%" is a literal one.
+			"--output=" + strings.ReplaceAll(log, "%", "%%")}
+		probeArgs = append(probeArgs, as...)
 		// A probe on the submitting host would see its local disks and pass them
 		// as shared, so run it elsewhere if the partition has another node.
 		if nodes, err := run(30*time.Second, "sinfo", "--noheader", "--Node", "--partition="+p, "--format=%n"); err == nil {
@@ -143,15 +165,19 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 				}
 			}
 		}
-		out, err := run(o.Wait, "sbatch", append(append(probeArgs, script, work, o.Cache, runOptions), local...)...)
+		out, err := run(o.Wait, "sbatch", append(append(probeArgs, script, work, probeCache(o.Cache), runOptions), local...)...)
 		if errors.Is(err, context.DeadlineExceeded) {
 			if out, err := run(30*time.Second, "scancel", "--me", "--name=nfd-probe-"+filepath.Base(dir)); err != nil {
 				report("WARN", "could not cancel the probe job: "+command.OneLine(out, err))
 			}
-			report("WARN", fmt.Sprintf("probe did not finish within %s and was cancelled; compute node not checked", o.Wait))
+			report("SKIP", fmt.Sprintf("probe did not finish within %s and was cancelled; compute node not checked", o.Wait))
 			continue
 		}
 		data, readErr := os.ReadFile(log)
+		if (readErr != nil || len(data) == 0) && strings.Contains(out, "submission failed") {
+			report("FAIL", "could not submit the probe job: "+command.OneLine(out, err))
+			continue
+		}
 		if readErr != nil || len(data) == 0 {
 			report("FAIL", "probe produced no output; is the work directory shared with compute nodes? "+command.OneLine(out, err))
 			continue
@@ -168,6 +194,9 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 		}
 	}
 	fmt.Fprintln(w, "\nChecked one node per partition; other nodes may differ. Pulled test images are discarded.")
+	if ok && skipped {
+		return ok, ErrIncomplete
+	}
 	return ok, nil
 }
 
@@ -223,4 +252,13 @@ func slurmSeconds(s string) (int, bool) {
 		h, m, sec = n[0], n[1], n[2]
 	}
 	return ((d*24+h)*60+m)*60 + sec, true
+}
+
+// probeCache is the cache the compute node should be able to read. A directory
+// that does not exist yet on this host is not checked: Nextflow creates it.
+func probeCache(dir string) string {
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+		return ""
+	}
+	return dir
 }

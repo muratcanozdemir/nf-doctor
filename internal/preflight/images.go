@@ -1,7 +1,9 @@
 package preflight
 
 import (
+	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -58,6 +60,34 @@ func (p pipelineInfo) setting(name string) string {
 		return v
 	}
 	return p.config["singularity."+name]
+}
+
+// cacheDir picks the image cache as Nextflow does: the flag stands in for an
+// explicit choice, then configuration, then the environment, then the work dir.
+func cacheDir(flag string, p pipelineInfo, work string) (string, error) {
+	kind := "apptainer"
+	if p.config["singularity.enabled"] == "true" {
+		kind = "singularity"
+	}
+	dir := cmp.Or(flag, p.setting("cacheDir"),
+		os.Getenv("NXF_"+strings.ToUpper(kind)+"_CACHEDIR"), filepath.Join(work, "singularity"))
+	return filepath.Abs(dir)
+}
+
+// writable reports whether files can be created in dir, or in its closest
+// existing parent when Nextflow would have to create it.
+func writable(dir string) bool {
+	for {
+		if _, err := os.Stat(dir); err == nil || filepath.Dir(dir) == dir {
+			break
+		}
+		dir = filepath.Dir(dir)
+	}
+	f, err := os.CreateTemp(dir, ".nfd.*")
+	if err != nil {
+		return false
+	}
+	return errors.Join(f.Close(), os.Remove(f.Name())) == nil
 }
 
 var nextflowVersion = regexp.MustCompile(`version (\d+\.\d+\.\d+)`)
@@ -125,6 +155,7 @@ func checkImages(images []string, cache, dir string, timeout time.Duration, run 
 			return nil
 		}
 	}
+	cacheWarned := false
 	for _, image := range images {
 		if filepath.IsAbs(image) {
 			if _, err := os.Stat(image); err != nil {
@@ -135,13 +166,15 @@ func checkImages(images []string, cache, dir string, timeout time.Duration, run 
 			}
 			continue
 		}
-		if cache != "" {
-			cached := filepath.Join(cache, cacheName(image))
-			if _, err := os.Stat(cached); err == nil {
-				report("OK", "already cached: "+image)
-				files = append(files, cached)
-				continue
-			}
+		cached := filepath.Join(cache, cacheName(image))
+		if _, err := os.Stat(cached); err == nil {
+			report("OK", "already cached: "+image)
+			files = append(files, cached)
+			continue
+		}
+		if !cacheWarned && !writable(cache) {
+			report("FAIL", "images are not cached and "+cache+" is not writable on this host, so Nextflow cannot store them")
+			cacheWarned = true
 		}
 		source := image
 		if !strings.Contains(source, "://") {

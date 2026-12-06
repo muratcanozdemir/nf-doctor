@@ -1,0 +1,105 @@
+package preflight
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+type reports []string
+
+func (r *reports) add(status, msg string) { *r = append(*r, status+" "+msg) }
+func (r *reports) text() string           { return strings.Join(*r, "\n") }
+
+func TestCheckImages(t *testing.T) {
+	cache, dir := t.TempDir(), t.TempDir()
+	local := filepath.Join(dir, "local.sif")
+	for _, path := range []string{local, filepath.Join(cache, "cached-1.img")} {
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var pulled []string
+	run := func(_ time.Duration, _ string, args ...string) (string, error) {
+		if args[0] != "pull" {
+			return "ok", nil
+		}
+		source := args[len(args)-1]
+		pulled = append(pulled, source)
+		if strings.Contains(source, "missing") {
+			return "INFO: x\nFATAL:   not found", errors.New("exit status 255")
+		}
+		return "", nil
+	}
+	var r reports
+	files := checkImages([]string{local, "/no/such.sif", "cached:1", "fresh:2", "missing:3", "oras://host/img:4"},
+		cache, dir, time.Minute, run, r.add)
+	if got := strings.Join(pulled, " "); got != "docker://fresh:2 docker://missing:3 oras://host/img:4" {
+		t.Errorf("pulled %s", got)
+	}
+	if len(files) != 4 {
+		t.Errorf("usable images: %v", files)
+	}
+	for _, want := range []string{
+		"OK local image exists", "FAIL local image is missing", "OK already cached: cached:1",
+		"OK pulled fresh:2", "FAIL cannot pull missing:3: FATAL: not found",
+	} {
+		if !strings.Contains(r.text(), want) {
+			t.Errorf("missing %q in\n%s", want, r.text())
+		}
+	}
+}
+
+func TestCheckImagesWithoutAContainerTool(t *testing.T) {
+	var r reports
+	run := func(time.Duration, string, ...string) (string, error) { return "", errors.New("not found") }
+	if files := checkImages([]string{"a:1"}, t.TempDir(), t.TempDir(), time.Minute, run, r.add); files != nil || !strings.Contains(r.text(), "FAIL neither") {
+		t.Errorf("%v\n%s", files, r.text())
+	}
+}
+
+func TestRunWithPipeline(t *testing.T) {
+	f := &fakeSlurm{probe: "OK|fine\n"}
+	run := func(timeout time.Duration, name string, args ...string) (string, error) {
+		switch {
+		case name == "nextflow" && args[0] == "config":
+			return "apptainer.enabled = true\napptainer.pullTimeout = '5 min'\napptainer.runOptions = '-B /a:/b'", nil
+		case name == "nextflow" && args[0] == "inspect":
+			return `{"processes":[{"name":"A","container":"ubuntu:24.04"}]}`, nil
+		case name == "apptainer":
+			return "", nil
+		}
+		return f.run(timeout, name, args...)
+	}
+	var out strings.Builder
+	ok, err := Run(Options{Work: t.TempDir(), Partitions: "main", Pipeline: "main.nf", Profile: "p"}, run, &out)
+	if !ok || err != nil || !strings.Contains(out.String(), "pulled ubuntu:24.04") {
+		t.Fatalf("ok=%v err=%v\n%s", ok, err, out.String())
+	}
+	if calls := strings.Join(f.calls, "\n"); !strings.Contains(calls, "-B /a:/b") || !strings.Contains(calls, "ubuntu-24.04.img") {
+		t.Errorf("probe did not get runOptions and the image:\n%s", calls)
+	}
+}
+
+func TestInspectFailures(t *testing.T) {
+	boom := errors.New("exit status 1")
+	for _, failing := range []string{"config", "inspect"} {
+		run := func(_ time.Duration, _ string, args ...string) (string, error) {
+			if args[0] == failing {
+				return "ERROR ~ boom", boom
+			}
+			return "", nil
+		}
+		if _, err := inspectPipeline("main.nf", "", run); !errors.Is(err, boom) {
+			t.Errorf("%s: %v", failing, err)
+		}
+	}
+	for _, out := range []string{"no json", "{broken"} {
+		if _, err := parseInspect(out); err == nil {
+			t.Errorf("%q accepted", out)
+		}
+	}
+}

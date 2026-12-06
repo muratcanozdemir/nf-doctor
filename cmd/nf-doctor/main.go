@@ -18,6 +18,7 @@ var version = "dev"
 
 const usage = `usage:
   nf-doctor preflight -work DIR [-partition p1,p2] [-cpus N] [-mem 8G] [-time 1:00:00] [-cache DIR]
+                      [-account A] [-qos Q]
                       [-pipeline PATH [-profile NAME]]
   nf-doctor explain [-log .nextflow.log]
   nf-doctor version`
@@ -44,7 +45,9 @@ func cli(args []string, stdout, stderr io.Writer) int {
 		fs.IntVar(&o.CPUs, "cpus", 0, "largest CPU request of any task")
 		fs.StringVar(&o.Mem, "mem", "", "largest memory request, in sbatch syntax")
 		fs.StringVar(&o.Time, "time", "", "longest time request, in sbatch syntax")
-		fs.StringVar(&o.Cache, "cache", os.Getenv("NXF_APPTAINER_CACHEDIR"), "Apptainer image cache directory")
+		fs.StringVar(&o.Cache, "cache", "", "image cache directory (default: as Nextflow resolves it)")
+		fs.StringVar(&o.Account, "account", "", "Slurm account the pipeline submits under")
+		fs.StringVar(&o.QOS, "qos", "", "Slurm QOS the pipeline requests")
 		fs.StringVar(&o.Pipeline, "pipeline", "", "pipeline script or name; check its configuration and container images")
 		fs.StringVar(&o.Profile, "profile", "", "Nextflow profile to use with -pipeline")
 		fs.DurationVar(&o.PullTimeout, "pull-timeout", 10*time.Minute, "how long to wait for each image pull")
