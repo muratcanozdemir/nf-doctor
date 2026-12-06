@@ -15,6 +15,13 @@ Run nf-doctor on a Slurm submit host, as the user who runs the pipeline.
 | `preflight` | a work directory shared with compute nodes |
 | `preflight -pipeline` | `nextflow`, and `apptainer` or `singularity` for container checks |
 
+## With Bioconda
+
+A recipe is in
+[`packaging/bioconda`](https://github.com/muratcanozdemir/nf-doctor/tree/main/packaging/bioconda)
+and is built in CI. It has not been submitted to Bioconda yet, so `conda install` does not
+find nf-doctor.
+
 ## With Go
 
 ```sh

@@ -18,10 +18,12 @@ type fakeSlurm struct {
 	testFn  func(args []string) (string, error)
 	calls   []string
 	nodes   string
-	trace   string // the dry run's trace; "" writes none
-	dryLog  string // the dry run's Nextflow log
-	dryOut  string // what the dry run prints
-	fail    bool   // the dry run exits non-zero even though it wrote a trace
+	trace   string            // the dry run's trace; "" writes none
+	dryLog  string            // the dry run's Nextflow log
+	dryOut  string            // what the dry run prints
+	fail    bool              // the dry run exits non-zero even though it wrote a trace
+	sizes   string            // sinfo's node sizes: CPUs|memory MB|time limit per line
+	staged  map[string]string // links the dry run leaves in its work dir, name to target
 }
 
 func (f *fakeSlurm) run(_ time.Duration, name string, args ...string) (string, error) {
@@ -46,6 +48,15 @@ func (f *fakeSlurm) run(_ time.Duration, name string, args ...string) (string, e
 		if f.trace == "" {
 			return f.dryOut, errors.New("exit status 1")
 		}
+		for name, target := range f.staged {
+			link := filepath.Join(dir, "work", "ab", "cdef", name)
+			if err := os.MkdirAll(filepath.Dir(link), 0o750); err != nil {
+				return "", err
+			}
+			if err := os.Symlink(target, link); err != nil {
+				return "", err
+			}
+		}
 		if err := os.WriteFile(filepath.Join(dir, "trace.tsv"), []byte(f.trace), 0o600); err != nil {
 			return "", err
 		}
@@ -53,6 +64,11 @@ func (f *fakeSlurm) run(_ time.Duration, name string, args ...string) (string, e
 			return f.dryOut, errors.New("exit status 1")
 		}
 		return f.dryOut, nil
+	case name == "sinfo" && strings.Contains(line, "--format=%c|%m|%l"):
+		if f.sizes != "" {
+			return f.sizes, nil
+		}
+		return "8|64000|1-00:00:00\n16|128000|1-00:00:00", nil
 	case name == "sinfo" && strings.Contains(line, "--format=%P"):
 		return "main*\nbig", nil
 	case name == "sinfo" && strings.Contains(line, "--format=%R"):
@@ -266,11 +282,16 @@ func TestProbeScript(t *testing.T) {
 	if err := os.WriteFile(script, []byte(probe), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	out, err := exec.Command("sh", script, work, "/no/such/cache", "").CombinedOutput()
+	list := filepath.Join(work, "inputs.txt")
+	if err := os.WriteFile(list, []byte(script+"\n/no/such/input\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("sh", script, work, "/no/such/cache", "", list).CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	for _, want := range []string{"OK|work directory " + work + " is writable", "FAIL|image cache /no/such/cache"} {
+	for _, want := range []string{"OK|work directory " + work + " is writable", "FAIL|image cache /no/such/cache",
+		"FAIL|input /no/such/input is not readable on this node"} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("missing %q in\n%s", want, out)
 		}

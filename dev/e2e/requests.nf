@@ -22,6 +22,9 @@ process NOSTUB   { input: val x; output: path 'f.txt'
 process NEEDSFILE { input: path f
   script: 'echo NEEDSFILE >> REAL-RAN'
   stub: 'true' }
+process READS    { input: path f
+  script: 'echo READS >> REAL-RAN'
+  stub: 'true' }
 process PUBLISH  { publishDir params.outdir; input: val x; output: path 'r.txt'
   script: 'echo PUBLISH >> REAL-RAN; touch r.txt'
   stub: 'touch r.txt' }
@@ -31,5 +34,7 @@ workflow {
     ch = channel.of('a', 'b')
     FITS(ch); HUGE(ch); LONGQ(ch); ESCALATE(ch); BADQOS(ch); PUBLISH(ch)
     NEEDSFILE(NOSTUB(ch))
+    if (params.reads) READS(channel.fromPath(params.reads, checkIfExists: true))
 }
 params.input = null
+params.reads = null

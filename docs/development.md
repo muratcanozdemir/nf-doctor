@@ -43,5 +43,8 @@ PR labelled `e2e`, and from the release workflow, where GoReleaser waits for it 
 publishing binaries. It checks out mlops-demo at a fixed commit; update that commit in
 `.github/workflows/e2e.yml` when the roles change.
 
+The `ci` workflow also builds the Bioconda recipe in `packaging/bioconda` from the
+checked-out source, with conda-build in the `condaforge/miniforge3` image.
+
 The containers print `cgroup.procs ... Device or resource busy` from slurmstepd in job
 output. This looks like an artifact of running Slurm in a container.

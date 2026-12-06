@@ -120,10 +120,10 @@ func (f *fixture) row(id, state, exit, dir string) {
 
 // rowWith adds a job row and, if maxRSS is set, its batch step.
 func (f *fixture) rowWith(id, state, exit, reqMem, limit, elapsed, maxRSS, dir string) {
-	fmt.Fprintf(&f.rows, "%s|%s|%s|%s|%s|%s|n1|2026-12-06T00:00:%02d||%s\n", id, state, exit, reqMem, limit, elapsed, f.n, dir)
+	fmt.Fprintf(&f.rows, "%s|%s|%s|%s|%s|%s|n1|2026-12-06T00:00:%02d||1|00:00:00|%s\n", id, state, exit, reqMem, limit, elapsed, f.n, dir)
 	f.n++
 	if maxRSS != "" {
-		fmt.Fprintf(&f.rows, "%s.batch|%s|%s||||n1||%s|\n", id, state, exit, maxRSS)
+		fmt.Fprintf(&f.rows, "%s.batch|%s|%s||||n1||%s|||\n", id, state, exit, maxRSS)
 	}
 }
 
@@ -133,7 +133,7 @@ func (f *fixture) run() (bool, string, error) {
 		f.t.Fatal(err)
 	}
 	var out strings.Builder
-	ok, err := Run(path, command.Runner(func(time.Duration, string, ...string) (string, error) {
+	ok, err := Run(Options{Log: path}, command.Runner(func(time.Duration, string, ...string) (string, error) {
 		return f.rows.String(), nil
 	}), &out)
 	return ok, out.String(), err
@@ -275,7 +275,7 @@ func TestCRLFAndSpacesInPaths(t *testing.T) {
 }
 
 func TestSacctFailure(t *testing.T) {
-	_, err := Run("testdata/oom.log", func(time.Duration, string, ...string) (string, error) {
+	_, err := Run(Options{Log: "testdata/oom.log"}, func(time.Duration, string, ...string) (string, error) {
 		return "slurm_persist_conn_open failed", errors.New("exit status 1")
 	}, &strings.Builder{})
 	if err == nil || !strings.Contains(err.Error(), "slurm_persist_conn_open") {
@@ -285,7 +285,7 @@ func TestSacctFailure(t *testing.T) {
 
 func TestPullTimeoutBug(t *testing.T) {
 	var out strings.Builder
-	ok, err := Run("testdata/pulltimeout.log", nil, &out)
+	ok, err := Run(Options{Log: "testdata/pulltimeout.log"}, nil, &out)
 	if ok || err != nil || !strings.Contains(out.String(), "#6517") {
 		t.Errorf("ok=%v err=%v out=%q", ok, err, out.String())
 	}
@@ -307,7 +307,7 @@ func sacctFor(t *testing.T, path string, rows map[string]string) command.Runner 
 	var b strings.Builder
 	for _, s := range parseLog(read(t, path)).submitted {
 		if row, ok := rows[s.jobID]; ok {
-			fmt.Fprintf(&b, "%s|%s|%s\n", s.jobID, row, s.workDir)
+			fmt.Fprintf(&b, "%s|%s|1|00:00:00|%s\n", s.jobID, row, s.workDir)
 		}
 	}
 	return func(time.Duration, string, ...string) (string, error) { return b.String(), nil }
@@ -322,7 +322,7 @@ func TestFirstFailureAndCascade(t *testing.T) {
 		"5": "FAILED|1:0|1G|01:00:00|00:00:20|n2|2026-12-06T04:19:16|",
 	})
 	var out strings.Builder
-	ok, err := Run("testdata/cascade.log", run, &out)
+	ok, err := Run(Options{Log: "testdata/cascade.log"}, run, &out)
 	text := out.String()
 	if ok || err != nil {
 		t.Errorf("ok=%v err=%v", ok, err)
@@ -350,7 +350,7 @@ func TestLostNextflowProcess(t *testing.T) {
 
 	// A recent log may belong to a run that is still going.
 	var out strings.Builder
-	if ok, err := Run(log, run, &out); !ok || !errors.Is(err, ErrIncomplete) || strings.Contains(out.String(), "without Nextflow finishing") {
+	if ok, err := Run(Options{Log: log}, run, &out); !ok || !errors.Is(err, ErrIncomplete) || strings.Contains(out.String(), "without Nextflow finishing") {
 		t.Errorf("fresh log: ok=%v err=%v\n%s", ok, err, out.String())
 	}
 	old := time.Now().Add(-StaleAfter - time.Minute)
@@ -358,7 +358,7 @@ func TestLostNextflowProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	out.Reset()
-	ok, err := Run(log, run, &out)
+	ok, err := Run(Options{Log: log}, run, &out)
 	if ok || err != nil {
 		t.Errorf("ok=%v err=%v", ok, err)
 	}
@@ -415,14 +415,14 @@ func TestSuggestionsGrowPastSuccessfulPeaks(t *testing.T) {
 
 func TestStepsAndUnits(t *testing.T) {
 	jobs, err := sacct([]string{"1"}, func(time.Duration, string, ...string) (string, error) {
-		return "1|CANCELLED by 1000|0:0|1G|1:00:00|00:00:01|n1|2026-12-06T00:00:00||/w|d\n" +
-			"1.batch|CANCELLED|0:15||||n1||300M|\n1.extern|COMPLETED|0:0||||n1||1024K|\n" +
-			"2.batch|FAILED|1:0||||n1||x|\nshort|row\n", nil
+		return "1|CANCELLED by 1000|0:0|1G|1:00:00|00:00:01|n1|2026-12-06T00:00:00||2|00:00:01|/w|d\n" +
+			"1.batch|CANCELLED|0:15||||n1||300M|||\n1.extern|COMPLETED|0:0||||n1||1024K|||\n" +
+			"2.batch|FAILED|1:0||||n1||x|||\nshort|row\n", nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if j := jobs["1"]; j.state != "CANCELLED" || j.maxRSS != 300 || j.workDir != "/w|d" || len(jobs) != 1 {
+	if j := jobs["1"]; j.state != "CANCELLED" || j.maxRSS != 300 || j.workDir != "/w|d" || j.cpus != 2 || j.cpuSeconds != 1 || len(jobs) != 1 {
 		t.Errorf("%+v", jobs)
 	}
 	if roundMB(300) != 512 || roundMB(1500) != 2048 || roundSeconds(700) != 1200 || roundSeconds(3700) != 7200 {
@@ -446,7 +446,7 @@ func TestUsageOnlyWhenRelevant(t *testing.T) {
 		{job{state: "OUT_OF_MEMORY", reqMem: "2G"}, evidence{peakMB: 2000}, "memory: requested 2.0 GB, peak seen 2.0 GB (98%)"},
 		{job{state: "FAILED", exit: "12:0", reqMem: "0", limit: "00:01:00", elapsed: "00:00:31"}, evidence{}, "time: limit 00:01:00, ran 00:00:31 (51%)"},
 	} {
-		if got := usageLine(attempt{job: c.j}, c.e); got != c.want {
+		if got := usageLine(finding{attempt: attempt{job: c.j}, evidence: c.e}.failure()); got != c.want {
 			t.Errorf("%+v:\n got %q\nwant %q", c.j, got, c.want)
 		}
 	}
@@ -464,7 +464,7 @@ func TestOldFinishedLogIsNotLost(t *testing.T) {
 	}
 	run := sacctFor(t, "testdata/oom.log", map[string]string{"2": "OUT_OF_MEMORY|0:125|50M|01:00:00|00:00:01|n1|2026-12-05T00:00:00|"})
 	var out strings.Builder
-	if _, err := Run(log, run, &out); err != nil || strings.Contains(out.String(), "without Nextflow finishing") || !strings.Contains(out.String(), "Ran out of memory") {
+	if _, err := Run(Options{Log: log}, run, &out); err != nil || strings.Contains(out.String(), "without Nextflow finishing") || !strings.Contains(out.String(), "Ran out of memory") {
 		t.Errorf("%v\n%s", err, out.String())
 	}
 }

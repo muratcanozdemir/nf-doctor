@@ -10,6 +10,7 @@ import (
 type job struct {
 	id, state, exit, reqMem, limit, elapsed, node, end, workDir string
 	maxRSS                                                      float64 // MB, from the job's steps; 0 if unknown
+	cpus, cpuSeconds                                            int     // allocated CPUs, CPU time used
 }
 
 // evidence is what the task left in its work directory.

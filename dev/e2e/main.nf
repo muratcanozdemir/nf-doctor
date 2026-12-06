@@ -8,6 +8,9 @@ process SLOW    { time '1 min'; script: 'sleep 200' }
 process TIMEOUT { time '1 min'; clusterOptions '--signal=B:CONT@1'; script: 'sleep 200' }
 process BIG     { memory '900 GB'; script: 'true' }
 process SLEEPER { script: 'sleep 600' }
+// Never starts: more time than partition short allows (EnforcePartLimits=NO).
+process STUCK   { queue 'short'; time '1h'; script: 'true' }
+process HELD    { clusterOptions '--hold'; script: 'true' }
 process KILLED  { script: 'kill -9 0' }
 process FULL    { script: 'echo x > /dev/full' }
 process FLAKY   { errorStrategy 'retry'; maxRetries 2; script: "test ${task.attempt} -ge 2" }
@@ -26,6 +29,7 @@ workflow {
     if (params.w == 'timeout') TIMEOUT()
     if (params.w == 'big') BIG()
     if (params.w == 'sleep') SLEEPER()
+    if (params.w == 'stuck') { STUCK(); HELD() }
     if (params.w == 'killed') KILLED()
     if (params.w == 'full') FULL()
     if (params.w == 'flaky') FLAKY()

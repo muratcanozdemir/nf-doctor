@@ -33,3 +33,17 @@ func TestMB(t *testing.T) {
 		}
 	}
 }
+
+func TestPending(t *testing.T) {
+	for reason, never := range map[string]bool{
+		"QOSMaxCpuPerJobLimit": true, "InvalidQOS": true, "PartitionTimeLimit": true,
+		"Priority": false, "QOSMaxJobsPerUserLimit": false, "ReqNodeNotAvail": false, "Something": false,
+	} {
+		if NeverStarts(reason) != never {
+			t.Errorf("%s", reason)
+		}
+	}
+	if PendingMeaning("Priority") == "" || PendingMeaning("QOSMaxGRESPerJob") == "" || PendingMeaning("Unheard") != "" {
+		t.Error("meanings")
+	}
+}

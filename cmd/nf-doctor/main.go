@@ -20,7 +20,8 @@ const usage = `usage:
   nf-doctor preflight -work DIR [-partition p1,p2] [-cpus N] [-mem 8G] [-time 1:00:00] [-cache DIR]
                       [-account A] [-qos Q]
                       [-pipeline PATH [-revision R] [-profile NAME] [-params-file FILE]]
-  nf-doctor explain [LOG | -log LOG]   (default .nextflow.log)
+  nf-doctor explain [-json] [-bundle FILE.tar.gz] [LOG]   (default .nextflow.log)
+  nf-doctor usage [-json] [-min-tasks N] [LOG...]         what successful runs used against their requests
   nf-doctor version`
 
 func main() {
@@ -68,19 +69,39 @@ func cli(args []string, stdout, stderr io.Writer) int {
 	case "explain":
 		fs := flag.NewFlagSet("explain", flag.ContinueOnError)
 		fs.SetOutput(stderr)
-		log := fs.String("log", ".nextflow.log", "Nextflow log file; may also be given as the only argument")
-		if fs.Parse(args[1:]) != nil {
+		var o explain.Options
+		fs.StringVar(&o.Log, "log", ".nextflow.log", "Nextflow log file; may also be given as the only argument")
+		fs.BoolVar(&o.JSON, "json", false, "write the report as JSON")
+		fs.StringVar(&o.Bundle, "bundle", "", "also write a support bundle (.tar.gz) for the cluster admins to this path")
+		logs, perr := parse(fs, args[1:])
+		if perr != nil {
 			return 2
 		}
-		switch fs.NArg() {
+		switch len(logs) {
 		case 0:
 		case 1:
-			*log = fs.Arg(0)
+			o.Log = logs[0]
 		default:
-			fmt.Fprintf(stderr, "nf-doctor: explain takes one log file, got %q\n", fs.Args())
+			fmt.Fprintf(stderr, "nf-doctor: explain takes one log file, got %q\n", logs)
 			return 2
 		}
-		ok, err = explain.Run(*log, command.Run, stdout)
+		ok, err = explain.Run(o, command.Run, stdout)
+	case "usage":
+		fs := flag.NewFlagSet("usage", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		var o explain.UsageOptions
+		fs.BoolVar(&o.JSON, "json", false, "write the summary as JSON")
+		fs.IntVar(&o.MinTasks, "min-tasks", 3, "suggest settings only for processes with at least this many successful tasks")
+		logs, perr := parse(fs, args[1:])
+		if perr != nil {
+			return 2
+		}
+		if len(logs) == 0 {
+			logs = []string{".nextflow.log"}
+		}
+		o.Logs = logs
+		err = explain.Usage(o, command.Run, stdout)
+		ok = err == nil
 	case "version":
 		fmt.Fprintln(stdout, version)
 		return 0
@@ -96,4 +117,22 @@ func cli(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// parse parses flags that may come before or after the positional arguments,
+// which it returns: the flag package alone stops at the first argument and
+// would ignore the flags after it.
+func parse(fs *flag.FlagSet, args []string) ([]string, error) {
+	var positional []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return nil, err
+		}
+		args = fs.Args()
+		if len(args) == 0 {
+			return positional, nil
+		}
+		positional = append(positional, args[0])
+		args = args[1:]
+	}
 }

@@ -1,6 +1,7 @@
 #!/bin/sh
 # Runs on a compute node. $1 is the work directory, $2 the image cache, $3 the
-# configured container runOptions; further arguments are image files.
+# configured container runOptions, $4 a file listing input files to read or "";
+# further arguments are image files.
 # Each line printed is STATUS|message.
 echo "INFO|probe ran on $(hostname)"
 check_dir() {
@@ -18,8 +19,23 @@ fi
 if command -v apptainer >/dev/null; then echo "OK|apptainer found"
 elif command -v singularity >/dev/null; then echo "OK|singularity found"
 else echo "WARN|neither apptainer nor singularity on PATH (fine if you do not use containers)"; fi
+if [ -n "$4" ]; then
+  if [ ! -r "$4" ]; then echo "FAIL|the input list $4 is not readable on this node"
+  else
+    n=0 bad=0
+    while IFS= read -r f; do
+      n=$((n + 1))
+      if [ ! -r "$f" ]; then
+        bad=$((bad + 1))
+        [ "$bad" -le 5 ] && echo "FAIL|input $f is not readable on this node"
+      fi
+    done < "$4"
+    if [ "$bad" -gt 5 ]; then echo "FAIL|$((bad - 5)) more of the $n inputs are not readable on this node"
+    elif [ "$bad" -eq 0 ]; then echo "OK|all $n input files of the dry run are readable"; fi
+  fi
+fi
 opts=$3 # split into words on purpose where used below
-shift 3
+shift 4
 tool=$(command -v apptainer || command -v singularity)
 # shellcheck disable=SC2086
 for image; do

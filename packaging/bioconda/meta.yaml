@@ -1,0 +1,40 @@
+# Recipe for Bioconda (https://bioconda.github.io), to submit to bioconda-recipes
+# as recipes/nf-doctor. After that, Bioconda's bot raises the version and
+# checksum on each release. CI builds this recipe from the checked-out source.
+{% set name = "nf-doctor" %}
+{% set version = "0.1.0" %}
+
+package:
+  name: {{ name }}
+  version: {{ version }}
+
+source:
+  url: https://github.com/muratcanozdemir/nf-doctor/archive/refs/tags/v{{ version }}.tar.gz
+  sha256: f03eed8a95db8c0c6c8894e7a88019d9ee05620c934d12ad60e11b44288935bd
+
+build:
+  number: 0
+  run_exports:
+    - {{ pin_subpackage(name, max_pin="x.x") }}
+
+requirements:
+  build:
+    - {{ compiler('go-nocgo') }}
+
+test:
+  commands:
+    - nf-doctor version | grep -x {{ version }}
+    - nf-doctor 2>&1 | grep -q 'nf-doctor preflight'
+
+about:
+  home: https://github.com/muratcanozdemir/nf-doctor
+  license: MIT
+  license_family: MIT
+  license_file: LICENSE
+  summary: Checks a Slurm site before a Nextflow run, and explains failures after one.
+  dev_url: https://github.com/muratcanozdemir/nf-doctor
+  doc_url: https://muratcanozdemir.github.io/nf-doctor/
+
+extra:
+  recipe-maintainers:
+    - muratcanozdemir

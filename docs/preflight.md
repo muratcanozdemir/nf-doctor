@@ -47,7 +47,24 @@ partition, is a `SKIP` with the reason.
 **Pipeline** (with `-pipeline`):
 
 - Known Nextflow bugs that your configuration would trigger.
+- A test profile left on: nf-core test profiles name themselves in
+  `params.config_profile_name`, use test data and often cap resources. A `WARN`.
 - **Each process's request.** See below.
+- **`process.resourceLimits` against the cluster.** Nextflow caps every request at
+  `resourceLimits`, which is what keeps a request that grows on retry from reaching one no
+  node can satisfy. `preflight` reads the largest node and the longest time limit of the
+  partitions in use (`sinfo`) and warns when the limits are not set or are above them,
+  where a request between the two is refused instead of capped, and gives the line to set.
+  Limits a quarter or less of the largest node are reported as `INFO`: tasks that need more
+  fail instead of using it.
+- **Input files from a compute node.** The dry run links each task's local input files
+  into its work directory. `preflight` lists the files they point to, and each
+  partition's probe checks that it can read them (up to 20,000). An input on a disk only
+  the login node has fails there:
+
+  ```
+  FAIL  input /home/alice/reads/b.fq is not readable on this node
+  ```
 - Every container is found in the cache or pulled on this host, which is where Nextflow
   pulls them. Test pulls are discarded. Containers come from `nextflow inspect`, which
   reads only the pipeline's scripts, and from the dry run for containers set only in
@@ -74,6 +91,9 @@ The dry run is kept apart from your run:
 
 - Every task runs locally, as its stub. A process without a stub is not run: `/bin/true`
   stands in for its script.
+- Inputs are linked, not copied, whatever the pipeline's `stageInMode`. Remote inputs,
+  such as `https://` URLs, are still downloaded: Nextflow stages them on the launch host
+  before any task runs.
 - Containers, Conda, modules, publishing, reports and Seqera Platform are off; outputs go
   to a temporary directory inside `-work`, which is removed afterwards.
 - Nextflow's history and cache go to that directory too, so `-resume` and `nextflow log`
