@@ -17,9 +17,15 @@ jobs:
     steps:
       - id: rp
         uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+  # The release PR has already passed the suite; this checks the tagged commit again
+  # before binaries are published.
+  e2e:
+    needs: release-please
+    if: needs.release-please.outputs.created == 'true'
+    uses: ./.github/workflows/e2e.yml
   # Runs in the same workflow: a tag made with GITHUB_TOKEN triggers no other one.
   goreleaser:
-    needs: release-please
+    needs: [release-please, e2e]
     if: needs.release-please.outputs.created == 'true'
     runs-on: ubuntu-latest
     permissions:

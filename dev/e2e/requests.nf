@@ -1,6 +1,7 @@
 // Processes whose requests the preflight dry run must check. A script that
 // runs for real writes REAL-RAN, which the test treats as a failure.
 params.outdir = 'results'
+params.escalate_mb = 10240
 process FITS     { cpus 2; memory '1 GB'; time '30m'; input: val x; output: val x
   script: 'echo FITS >> REAL-RAN'
   stub: 'true' }
@@ -10,7 +11,7 @@ process HUGE     { cpus 64; memory '900 GB'; input: val x
 process LONGQ    { time '3d'; input: val x
   script: 'echo LONGQ >> REAL-RAN'
   stub: 'true' }
-process ESCALATE { memory { 10.GB * task.attempt }; input: val x
+process ESCALATE { memory { (params.escalate_mb as long).MB * task.attempt }; input: val x
   script: 'echo ESCALATE >> REAL-RAN'
   stub: 'true' }
 process BADQOS   { clusterOptions '--qos=tiny'; time '2h'; input: val x

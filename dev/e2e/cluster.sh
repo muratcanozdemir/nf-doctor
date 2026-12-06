@@ -95,7 +95,7 @@ preflight)
   expect "over partition time"    1 'exceeds the partition limit' -- preflight -partition main -time 3:00:00
   expect "garbage input"          1 'Invalid --mem' -- preflight -partition main -mem lots
   expect "QOS limit"              1 'QOSMaxWallDurationPerJobLimit' -- preflight -partition main -qos tiny -time 30
-  expect "partition QOS"          1 'QOSMaxCpuPerJobLimit' -- preflight -partition limited -cpus 4
+  expect "partition QOS"          1 'QOSMaxCpuPerJobLimit' -- preflight -partition limited -cpus 2
   expect "unknown account"        1 'scheduler rejects' -- preflight -partition main -account nobody
   expect "known account"          0 'scheduler accepts' -- preflight -partition main -account lab
   expect "every partition"        0 'partition limited' 'partition main' 'partition short' -- preflight
@@ -137,13 +137,15 @@ requests)
   # A launch directory of its own: earlier phases leave .nextflow in $D.
   rm -rf req; mkdir req; cp requests.nf req/; cd req || exit 1
   printf "process.executor='slurm'\n" > nextflow.config
-  expect "requests: refusals"     1 'Slurm refuses HUGE' 'LONGQ.*exceeds the partition limit' 'Slurm refuses ESCALATE on retry 1 \(1 CPU, 20 GB' \
+  # ESCALATE asks for 60% of a node, then 120% on retry, whatever the node's size.
+  printf "escalate_mb: %d\n" $(( $(sinfo -h -p main -o %m | head -1) * 6 / 10 )) > escalate.yml
+  expect "requests: refusals"     1 'Slurm refuses HUGE' 'LONGQ.*exceeds the partition limit' 'Slurm refuses ESCALATE on retry 1 \(1 CPU' '!Slurm refuses ESCALATE \(' \
                                     'Slurm refuses BADQOS.*QOSMaxWallDurationPerJobLimit' 'accepts every request of 3 of 7' \
-                                    'NOSTUB has no stub' 'not checked: NEEDSFILE' '!Slurm refuses FITS' -- preflight -pipeline requests.nf -partition main
+                                    'NOSTUB has no stub' 'not checked: NEEDSFILE' '!Slurm refuses FITS' -- preflight -pipeline requests.nf -partition main -params-file escalate.yml
   leftovers() { shopt -s nullglob dotglob; local f=(* "$D"/.nf-doctor-*); echo "${f[*]}"; }
-  expect "requests: no side effects" 0 '^nextflow.config requests.nf$' -- leftovers
-  expect "requests: one attempt"  1 '!ESCALATE' -- preflight -pipeline requests.nf -partition main -attempts 1
-  expect "requests: used partition" 1 'partition main' '!partition short' -- preflight -pipeline requests.nf
+  expect "requests: no side effects" 0 '^escalate.yml nextflow.config requests.nf$' -- leftovers
+  expect "requests: one attempt"  1 '!ESCALATE' -- preflight -pipeline requests.nf -partition main -attempts 1 -params-file escalate.yml
+  expect "requests: used partition" 1 'partition main' '!partition short' -- preflight -pipeline requests.nf -params-file escalate.yml
   echo "input: no-such.csv" > params.yml
   expect "requests: cannot start" 1 'did not start in a dry run: .*no-such.csv' -- preflight -pipeline requests.nf -partition main -params-file params.yml
   printf "process.executor='local'\n" > nextflow.config

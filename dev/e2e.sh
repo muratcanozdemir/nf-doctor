@@ -24,7 +24,7 @@ PartitionName=short Nodes=nfd-node1 MaxTime=00:10:00 State=UP
 PartitionName=limited Nodes=ALL MaxTime=01:00:00 QOS=tiny State=UP
 C'
 done
-root sh -c 'sacctmgr -i add qos tiny set MaxWall=5 MaxTRESPerJob=cpu=2 Flags=DenyOnLimit
+root sh -c 'sacctmgr -i add qos tiny set MaxWall=5 MaxTRESPerJob=cpu=1 Flags=DenyOnLimit
 sacctmgr -i add account lab
 sacctmgr -i add user alice account=lab qos=normal,tiny defaultqos=normal' >/dev/null || true
 root systemctl restart slurmctld

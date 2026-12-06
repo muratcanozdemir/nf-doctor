@@ -1,0 +1,58 @@
+# The full end-to-end suite (dev/e2e.sh) on a two-node Slurm cluster in containers.
+# It runs on the release PR, on any PR labelled "e2e", by hand, and from the release
+# workflow before binaries are published. About 30 minutes.
+name: e2e
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  e2e:
+    if: >-
+      github.event_name != 'pull_request' ||
+      startsWith(github.head_ref, 'release-please--') ||
+      contains(github.event.pull_request.labels.*.name, 'e2e')
+    # A standard hosted runner: 4 vCPUs, 16 GB. Each node container gets 1.5 CPUs and
+    # 3 GB, leaving a CPU and 10 GB for Docker, the runner and the Go build.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      NFD_NODE_CPUS: "1.5"
+      NFD_NODE_MEMORY: 3g
+      UBUNTU_MIRROR: http://azure.archive.ubuntu.com/ubuntu/
+      SLURM_INFRA: ${{ github.workspace }}/infra/infra/slurm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The Ansible roles the dev cluster is built with, at a fixed commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: muratcanozdemir/mlops-demo
+          ref: ac6c7ceedcada35fbe738ccfa0438ca9e91640fd
+          path: infra
+          sparse-checkout: infra/slurm
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Cluster
+        run: dev/up.sh
+      - name: Accounting, Java, Nextflow, Apptainer
+        run: dev/extras.sh
+      - name: End-to-end suite
+        run: dev/e2e.sh
+      - name: Cluster state on failure
+        if: failure()
+        run: |
+          docker exec nfd-node1 sh -c 'sinfo -N -l; squeue; tail -n 50 /var/log/slurm/slurmctld.log' || true
+          docker exec nfd-node2 sh -c 'tail -n 30 /var/log/slurm/slurmd.log' || true
+          free -m; df -h /; docker stats --no-stream || true
+      - name: Remove cluster
+        if: always()
+        run: dev/down.sh || true
