@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.0](https://github.com/muratcanozdemir/nf-doctor/compare/v0.2.0...v0.3.0) (2026-12-06)
+
+
+### Features
+
+* **release:** sign build provenance for archives and wheels, and publish wheels to PyPI ([b8537b6](https://github.com/muratcanozdemir/nf-doctor/commit/b8537b6dda6de0ae0543542db2adb2570b57981e))
+* **usage:** -site reads every user's Nextflow jobs from Slurm accounting, for admins ([b8537b6](https://github.com/muratcanozdemir/nf-doctor/commit/b8537b6dda6de0ae0543542db2adb2570b57981e))
+
 ## [0.2.0](https://github.com/muratcanozdemir/nf-doctor/compare/v0.1.0...v0.2.0) (2026-12-06)
 
 
