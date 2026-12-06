@@ -7,6 +7,8 @@ title: explain
 ```sh
 nf-doctor explain                    # reads .nextflow.log
 nf-doctor explain .nextflow.log.1    # an earlier run
+nf-doctor explain -json              # the same report, for scripts
+nf-doctor explain -bundle run.tar.gz # also write a bundle for the cluster admins
 ```
 
 It takes the Slurm job IDs from the log, asks `sacct` about them, reads `.exitcode` and the
@@ -35,15 +37,79 @@ end of `.command.err` in each work directory, and applies [fixed rules](diagnose
 - **Job arrays** are expanded to their elements.
 - **A failure that a retry recovered** is mentioned but does not change the exit status.
   Failures ignored by `errorStrategy 'ignore'` are still reported.
-- **Jobs still pending or running** are counted; run it again when they finish.
+- **Jobs still pending** are listed with Slurm's reason, in words: waiting for nodes or
+  for higher-priority jobs, held, or over a limit. A job held by a limit it exceeds, such
+  as a QOS's per-job CPU limit or a partition's time limit, never starts, so the run would
+  wait for ever. That is reported as a failure, with what to change:
+
+  ```
+  STUCK (job 31) will not start: Slurm holds it for PartitionTimeLimit, because it asks for more time than the partition allows.
+    Change the process's request, or the account or QOS it runs under, and check with nf-doctor preflight.
+
+  2 job(s) are still pending or running.
+    HELD (job 32) is pending for JobHeldUser: held by its owner (scontrol release)
+  ```
+
+  Slurm accounting may have no record yet of a job that is held or over a limit, so
+  `explain` asks `squeue` about the jobs `sacct` does not know. Otherwise run it again when
+  the jobs have finished.
 - **Reused job IDs** are detected by comparing work directories, so an old log is not
   matched with another run's jobs.
 
 | Exit status | Meaning |
 |---|---|
 | 0 | No failure |
-| 1 | At least one failure explained |
+| 1 | At least one failure explained, or a job that will never start |
 | 2 | Could not tell: jobs unfinished or unknown to `sacct`, another executor, or an unreadable log |
 
 The output quotes task error lines and file paths. Read it before pasting it into a public
-issue: nf-doctor does not redact anything.
+issue: the report itself is not redacted.
+
+## JSON
+
+`-json` writes the same report as one JSON object: `result` (`ok`, `failed` or
+`incomplete`), `stopped_by`, `cancelled_by_nextflow`, `failures` grouped by process and
+cause, `recovered_by_retry`, `waiting`, `suggestions`, and counts. Each failure has its
+Slurm state and exit code, node, work directory, `.exitcode`, the end of its error output,
+and, when they bear on it, the memory (`requested_mb`, `peak_mb`) and time
+(`limit_seconds`, `elapsed_seconds`). The exit status is as above. Field names will not
+change without a note in the changelog.
+
+## Support bundle
+
+`-bundle FILE.tar.gz` also writes an archive to hand to whoever runs the cluster:
+
+| File | Content |
+|---|---|
+| `report.txt`, `report.json` | The report |
+| `nextflow.log` | The log, its last 20 MB at most |
+| `nextflow.config` | From the log's directory, usually the launch directory |
+| `sacct.txt` | Slurm accounting for the run's jobs: partition, account, QOS, state, reason, requests and use, nodes |
+| `cluster.txt` | `sinfo --summarize`, `scontrol show partition` and your queued jobs, as now |
+| `tasks/JOB/` | For each failed task (the first of each group, at most 20): `.command.sh`, `.command.run`, `.exitcode`, `.command.trace`, and the last 200 lines of `.command.err`, `.command.log` and `.command.out` |
+| `MANIFEST.txt` | What each file is, and how many values were redacted in it |
+
+Values that look like secrets are replaced with `<redacted>`: private keys, AWS key IDs,
+GitHub tokens, `Authorization` headers, passwords in URLs, and settings whose name contains
+password, secret, token or key. Pattern matching cannot find every secret, so read the
+bundle before you share it. User names, host names and paths are kept, because they are
+what an admin needs. The file is created readable only by you, and an existing file is
+not overwritten.
+
+## Running it when a run fails
+
+[`examples/site/on-error.config`](https://github.com/muratcanozdemir/nf-doctor/blob/main/examples/site/on-error.config)
+runs `explain` from Nextflow's `workflow.onError` handler and writes the report to
+`nf-doctor.txt` in the launch directory:
+
+```groovy
+includeConfig 'on-error.config'    // in nextflow.config, or pass it with -c
+```
+
+The handler runs while Nextflow is still finishing, after it has logged the failed task.
+It reads `.nextflow.log`, so it does not follow a log moved with `nextflow -log`; for that,
+or from a batch script, run it after Nextflow instead:
+
+```sh
+nextflow run main.nf -profile cluster || nf-doctor explain > nf-doctor.txt
+```

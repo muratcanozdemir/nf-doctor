@@ -36,6 +36,21 @@ case on a real cluster; "unit test" means it is only tested with a constructed r
 | work directory absent | Removed, or not mounted here | Run where it is mounted | unit test |
 | any other exit code | The tool itself failed | Read its output | reproduced |
 
+## Jobs not started
+
+For pending jobs `explain` asks `squeue` for the reason and puts the common ones in words.
+These never start while the request or the limit stays as it is, so they count as
+failures:
+
+| Reason | Tested |
+|---|---|
+| `PartitionTimeLimit` | reproduced |
+| `PartitionNodeLimit`, any `...PerJob...` limit, such as `QOSMaxCpuPerJobLimit` or `QOSMaxMemoryPerJob` | unit test |
+| `InvalidAccount`, `InvalidQOS`, `AccountNotAllowed`, `QOSNotAllowed`, `BadConstraints` | unit test |
+
+Others, such as `Priority`, `Resources`, `JobHeldUser` (reproduced) or
+`QOSMaxJobsPerUserLimit`, mean the job is waiting; `explain` says why.
+
 ## Notes
 
 **A 1-minute limit can fail within seconds.** Nextflow asks Slurm to send `SIGUSR2` shortly

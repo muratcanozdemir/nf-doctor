@@ -12,7 +12,8 @@ title: Limitations
   that depends on input size (`task.attempt` works, `reads.size()` does not) is computed
   from the stubs' empty files.
 - Requests are checked with `sbatch --test-only`, which judges a single job. Limits on how
-  many jobs you may run or queue (`MaxJobs`, `MaxSubmitJobs`) are not checked.
+  many jobs you may run or queue (`MaxJobs`, `MaxSubmitJobs`) are not checked before a
+  run; `explain` names them when they hold jobs back.
 - `explain` suggests memory from Slurm's samples, taken every 30 seconds by default, so a
   short spike may go unmeasured; it then doubles the request.
 - One compute node per partition is probed. Other nodes may differ.
@@ -27,4 +28,14 @@ title: Limitations
 - A retry is recognised by task name. Two tasks with the same name could be confused.
 - `explain` reads what the log and accounting still hold. If `sacct` has purged a job, it
   says so.
-- Output is not redacted.
+- `explain` output is not redacted. A `-bundle` is, by pattern, which cannot find every
+  secret.
+- The dry run downloads the remote input files it reaches, as Nextflow stages them on the
+  launch host before a task runs. With large remote inputs, give `preflight` a
+  `-params-file` with a small sample of them.
+- The input check reads files from one node per partition; it does not read their
+  content, and stops listing at 20,000 files.
+- `usage` sizes requests from the runs you give it. Inputs larger than any measured need
+  more. Slurm's memory peak is sampled, and its CPU time includes only what the job's
+  processes reported.
+- The Bioconda recipe is built in CI but not yet submitted to Bioconda.

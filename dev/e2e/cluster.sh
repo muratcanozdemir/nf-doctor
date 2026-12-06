@@ -32,6 +32,9 @@ task() { nf "$1" main.nf --w "$1"; }
 explain() { nf-doctor explain -log "$1.log"; }
 preflight() { nf-doctor preflight -work "$D" "$@" | grep -v slurmstepd; return "${PIPESTATUS[0]}"; }
 wait_running() { until squeue -h -t R -n "$1" | grep -q .; do sleep 2; done; }
+# wait_reason JOBNAME REASON: until Slurm gives the pending reason, for at most 2 minutes.
+wait_reason() { for _ in $(seq 60); do squeue -h -n "$1" -o %r | grep -q "$2" && return; sleep 2; done; }
+bundle() { rm -f "$1.tar.gz"; nf-doctor explain -bundle "$1.tar.gz" "$1.log" >/dev/null; tar tzf "$1.tar.gz"; }
 
 case ${1:?phase} in
 tasks)
@@ -71,6 +74,15 @@ tasks)
   touch -d '-20 minutes' headless.log
   expect "Nextflow process lost"  1 'without Nextflow finishing' 'still running unattended' -- explain headless
   scancel -n nf-SLEEPER
+  # Pending jobs: one that never starts, one held.
+  nf stuck main.nf --w stuck & run=$!
+  wait_reason nf-STUCK PartitionTimeLimit; wait_reason nf-HELD JobHeldUser
+  expect "stuck job"              1 'STUCK \(job [0-9]+\) will not start: Slurm holds it for PartitionTimeLimit' \
+                                    'HELD \(job [0-9]+\) is pending for JobHeldUser: held by its owner' -- explain stuck
+  scancel -n nf-STUCK; scancel -n nf-HELD; wait $run
+  expect "json report"            1 '"result": "failed"' '"slurm_state": "OUT_OF_MEMORY"' '"memory": "256 MB"' -- nf-doctor explain -json oom.log
+  expect "support bundle"         0 'oom/report.json' 'oom/tasks/[0-9]+/.command.sh' 'oom/sacct.txt' 'oom/MANIFEST.txt' -- bundle oom
+  expect "usage"                  0 'Reserved and not used' 'OK ' -- nf-doctor usage first.log many.log
   expect "stray argument"         2 'takes no arguments' -- nf-doctor preflight main.nf -work "$D"
   expect "log as argument"        1 'script exited 3' -- nf-doctor explain exit3.log
   sed 's/jobId: [0-9]*;/jobId: 1;/' exit3.log > stale.log
@@ -147,6 +159,16 @@ requests)
   expect "requests: no side effects" 0 '^escalate.yml nextflow.config requests.nf$' -- leftovers
   expect "requests: one attempt"  1 '!ESCALATE' -- preflight -pipeline requests.nf -partition main -attempts 1 -params-file escalate.yml
   expect "requests: used partition" 1 'partition main' '!partition short' -- preflight -pipeline requests.nf -params-file escalate.yml
+  expect "limits: not set"        1 'resourceLimits is not set' -- preflight -pipeline requests.nf -partition main -params-file escalate.yml
+  # Inputs: one on the shared filesystem, one in a home directory only this host has.
+  mkdir -p data "$HOME/reads"; echo x > data/a.fq; echo x > "$HOME/reads/b.fq"
+  printf "escalate_mb: 10\nreads: '%s/data/*.fq'\n" "$PWD" > shared.yml
+  printf "escalate_mb: 10\nreads: '%s/reads/*.fq'\n" "$HOME" > local.yml
+  expect "inputs: shared"         1 'staged 1 local input file' 'all 1 input files of the dry run are readable' -- preflight -pipeline requests.nf -partition main -params-file shared.yml
+  expect "inputs: not shared"     1 'input /.*/reads/b.fq is not readable on this node' -- preflight -pipeline requests.nf -partition main -params-file local.yml
+  printf "process.executor='slurm'\nprocess.resourceLimits=[cpus: 64, memory: '900 GB']\nprofiles { test { params.config_profile_name = 'Test profile' } }\n" > nextflow.config
+  expect "limits: above nodes"    1 'resourceLimits allow more than partition main offers' 'a test profile is active' -- preflight -pipeline requests.nf -partition main -profile test -params-file escalate.yml
+  printf "process.executor='slurm'\n" > nextflow.config
   echo "input: no-such.csv" > params.yml
   expect "requests: cannot start" 1 'did not start in a dry run: .*no-such.csv' -- preflight -pipeline requests.nf -partition main -params-file params.yml
   printf "process.executor='local'\n" > nextflow.config
@@ -162,6 +184,9 @@ examples)
   expect "example: command"  1 'command was not found' -- example command
   expect "example: time"     1 'SIGUSR2' -- example time
   expect "example: retry"    0 'succeeded on retry' -- example retry
+  # The onError hook runs explain while Nextflow is still finishing.
+  on_error() { rm -rf .nextflow* work nf-doctor.txt; timeout 500 nextflow run main.nf --case command -c ../site/on-error.config >/dev/null 2>&1; cat nf-doctor.txt; }
+  expect "example: on error" 0 'command was not found' 'COMMAND \(job [0-9]+\)' -- on_error
   cd ../site || exit 1
   sed -i "s|/shared/apptainer-cache|$D/ex-cache|" nextflow.config
   printf "process HELLO { container 'ubuntu:24.04'; script: 'echo hello' }\nworkflow { HELLO() }\n" > main.nf

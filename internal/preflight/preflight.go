@@ -89,13 +89,16 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 		fmt.Fprintf(w, "  %-4s  %s\n", status, msg)
 	}
 	var local, used []string
-	var runOptions string
+	var runOptions, inputs string
+	var config map[string]string
 	if o.Pipeline != "" {
 		info, err := inspectPipeline(o, dir, run)
 		if info.config != nil {
 			fmt.Fprintln(w, "nextflow")
 			knownBugs(info.config, run, report)
+			checkProfile(info.config, report)
 		}
+		config = info.config
 		if err != nil {
 			return false, err
 		}
@@ -109,6 +112,9 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 			return false, err
 		}
 		used = checkRequests(d, info.config, as, run, report)
+		if d.startErr == "" {
+			inputs = writeInputs(dir, report)
+		}
 		images := withConfigContainers(info, d)
 		fmt.Fprintf(w, "images (pulled on %s, as Nextflow does)\n", host)
 		if len(images) == 0 {
@@ -131,6 +137,10 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 	}
 	if len(partitions) == 0 {
 		return false, errors.New("no partitions found")
+	}
+	if config != nil && config["process.executor"] == "slurm" {
+		fmt.Fprintln(w, "resource limits")
+		checkLimits(config, partitions, run, report)
 	}
 	for _, p := range partitions {
 		fmt.Fprintf(w, "partition %s\n", p)
@@ -175,7 +185,7 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 				}
 			}
 		}
-		out, err := run(o.Wait, "sbatch", append(append(probeArgs, script, work, probeCache(o.Cache), runOptions), local...)...)
+		out, err := run(o.Wait, "sbatch", append(append(probeArgs, script, work, probeCache(o.Cache), runOptions, inputs), local...)...)
 		if errors.Is(err, context.DeadlineExceeded) {
 			name := "--name=nfd-probe-" + filepath.Base(dir)
 			// Why it waited, before it is gone: sbatch --test-only can accept a job
@@ -260,15 +270,16 @@ func withConfigContainers(info pipelineInfo, d dryRun) []string {
 }
 
 // pendingStatus says what a probe that did not finish in time was waiting for.
-// A per-job limit or an invalid account or QOS keeps a job pending for ever, so
-// every task asking for as much would wait too; anything else may pass.
+// A job held by a per-job limit or an account or QOS it may not use stays
+// pending for ever, so every task asking for as much would wait too; anything
+// else may pass.
 func pendingStatus(squeue string, wait time.Duration) (string, string) {
 	state, reason, _ := strings.Cut(strings.TrimSpace(strings.Split(squeue, "\n")[0]), " ")
 	msg := fmt.Sprintf("probe did not finish within %s and was cancelled; compute node not checked", wait)
 	switch {
 	case state != "PENDING" || reason == "" || reason == "None":
 		return "SKIP", msg
-	case strings.Contains(reason, "PerJob") || strings.HasPrefix(reason, "Invalid"):
+	case slurm.NeverStarts(reason):
 		return "FAIL", fmt.Sprintf("Slurm accepted the probe but will never start it here: %s. %s", reason, msg)
 	}
 	return "SKIP", fmt.Sprintf("%s; it was pending: %s", msg, reason)

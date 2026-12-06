@@ -11,8 +11,11 @@ For people who run Nextflow pipelines on Slurm.
   directories, and container images.
 - **`nf-doctor explain`** reads `.nextflow.log` after a run and names why it failed: the
   task that stopped it, apart from the tasks cancelled as a result, with the memory and
-  time used and the configuration to change. It uses Slurm accounting and the task work
-  directories.
+  time used and the configuration to change. For a run that is waiting, it says why each
+  job is pending, and which will never start. It uses Slurm accounting and the task work
+  directories, and can write a redacted bundle for the cluster admins.
+- **`nf-doctor usage`** compares what successful runs asked Slurm for with what they used,
+  per process, and suggests smaller requests.
 
 It is one static binary. Its rules are fixed and it sends nothing anywhere.
 
