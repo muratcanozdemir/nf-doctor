@@ -136,6 +136,43 @@ func TestStuckJobs(t *testing.T) {
 	}
 }
 
+// Slurm may leave a held or ineligible job out of accounting until it can start.
+func TestPendingJobsUnknownToAccounting(t *testing.T) {
+	f := newFixture(t)
+	a, b, c := f.dir("a", ""), f.dir("b", ""), f.dir("c", "")
+	f.submit("STUCK", "1", a)
+	f.submit("HELD", "2", b)
+	f.submit("GONE", "3", c)
+	run := func(_ time.Duration, name string, args ...string) (string, error) {
+		if name == "squeue" && strings.Contains(strings.Join(args, " "), "%r") {
+			return "1|PENDING|PartitionTimeLimit\n2|PENDING|JobHeldUser\n", nil
+		}
+		if name == "squeue" {
+			return "1|PENDING\n2|PENDING\n", nil
+		}
+		return "", nil // sacct: no records
+	}
+	var out strings.Builder
+	ok, err := Run(Options{Log: f.logPath()}, run, &out)
+	text := out.String()
+	if ok || err != nil || !strings.Contains(text, "STUCK (job 1) will not start: Slurm holds it for PartitionTimeLimit") ||
+		!strings.Contains(text, "HELD (job 2) is pending for JobHeldUser") {
+		t.Errorf("ok=%v err=%v\n%s", ok, err, text)
+	}
+	// A job neither knows is still reported as missing.
+	f = newFixture(t)
+	f.submit("GONE", "3", c)
+	_, err = Run(Options{Log: f.logPath()}, func(_ time.Duration, name string, _ ...string) (string, error) {
+		if name == "squeue" {
+			return "slurm_load_jobs error: Invalid job id specified", errors.New("exit status 1")
+		}
+		return "", nil
+	}, io.Discard)
+	if !errors.Is(err, ErrIncomplete) || !strings.Contains(err.Error(), "no record of 1 of 1") {
+		t.Errorf("%v", err)
+	}
+}
+
 func TestRedact(t *testing.T) {
 	counts := map[string]int{}
 	in := strings.Join([]string{

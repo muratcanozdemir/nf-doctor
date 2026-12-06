@@ -50,7 +50,9 @@ end of `.command.err` in each work directory, and applies [fixed rules](diagnose
     HELD (job 32) is pending for JobHeldUser: held by its owner (scontrol release)
   ```
 
-  Otherwise run it again when the jobs have finished.
+  Slurm accounting may have no record yet of a job that is held or over a limit, so
+  `explain` asks `squeue` about the jobs `sacct` does not know. Otherwise run it again when
+  the jobs have finished.
 - **Reused job IDs** are detected by comparing work directories, so an old log is not
   matched with another run's jobs.
 

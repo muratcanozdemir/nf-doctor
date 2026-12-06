@@ -166,6 +166,7 @@ func Analyze(logPath string, run command.Runner) (*Report, error) {
 	if err != nil {
 		return nil, err
 	}
+	addPending(log, jobs, run)
 	attempts, missing, foreign := join(log, jobs)
 	r.attempts = attempts
 
@@ -281,6 +282,51 @@ func (f finding) failure() Failure {
 		out.Time = &Time{LimitSeconds: limit, ElapsedSeconds: ran}
 	}
 	return out
+}
+
+// addPending adds the submissions that accounting has no record of but squeue
+// lists as pending. Slurm may record a job in accounting only once it is
+// eligible to start, so a held job, or one over a limit, can be missing there.
+func addPending(log runLog, jobs map[string]job, run command.Runner) {
+	known := func(id string) bool {
+		if _, ok := jobs[id]; ok {
+			return true
+		}
+		for other := range jobs {
+			if strings.HasPrefix(other, id+"_") {
+				return true
+			}
+		}
+		return false
+	}
+	var unknown []task
+	for _, s := range log.submitted {
+		if !known(s.jobID) {
+			unknown = append(unknown, s)
+		}
+	}
+	if len(unknown) == 0 {
+		return
+	}
+	ids := make([]string, 0, len(unknown))
+	for _, s := range unknown {
+		ids = append(ids, s.jobID)
+	}
+	out, err := run(time.Minute, "squeue", "--noheader", "--jobs="+strings.Join(ids, ","), "--format=%i|%T")
+	if err != nil {
+		return // jobs that have left the queue make squeue fail; accounting is all there is
+	}
+	pending := map[string]bool{}
+	for line := range strings.SplitSeq(out, "\n") {
+		if id, state, ok := strings.Cut(strings.TrimSpace(line), "|"); ok && state == "PENDING" {
+			pending[id] = true
+		}
+	}
+	for _, s := range unknown {
+		if pending[s.jobID] {
+			jobs[s.jobID] = job{id: s.jobID, state: "PENDING", workDir: s.workDir}
+		}
+	}
 }
 
 // waiting asks Slurm why pending jobs have not started.
