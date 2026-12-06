@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs as alice on nfd-node1. Phases that need root on the cluster are driven by ../e2e.sh.
 # Functions here are run through expect, which shellcheck cannot follow.
-# shellcheck disable=SC2317,SC2001
+# shellcheck disable=SC2317,SC2329,SC2001
 set -uo pipefail
 D=/shared/alice/e2e
 cd "$D" || exit 1
