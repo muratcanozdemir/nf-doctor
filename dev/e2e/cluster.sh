@@ -25,8 +25,21 @@ expect() {
 }
 
 nf() { # nf LOGNAME args...
-  local log=$1; shift
-  timeout 500 nextflow -c base.config -log "$log.log" run "$@" </dev/null >"$log.out" 2>&1
+  local log=$1 start=$SECONDS status; shift
+  timeout 500 nextflow -c base.config -log "$log.log" run "$@" </dev/null >"$log.out" 2>&1; status=$?
+  echo "$log $((SECONDS - start))s" >> times.txt
+  return $status
+}
+# Slurm settings for the tests only: Nextflow notices a job that left the queue within
+# seconds, not after a minute plus 270 s of waiting for its .exitcode file.
+base_config() {
+  printf "process.executor='slurm'\nexecutor.queueStatInterval='5 sec'\nexecutor.exitReadTimeout='20 sec'\n" > base.config
+}
+# together N CMD...: run CMD in the background, keeping at most N running.
+together() {
+  local n=$1; shift
+  while (( $(jobs -rp | wc -l) >= n )); do wait -n; done
+  "$@" &
 }
 task() { nf "$1" main.nf --w "$1"; }
 explain() { nf-doctor explain -log "$1.log"; }
@@ -38,11 +51,17 @@ bundle() { rm -f "$1.tar.gz"; nf-doctor explain -bundle "$1.tar.gz" "$1.log" >/d
 
 case ${1:?phase} in
 tasks)
-  printf "process.executor='slurm'\n" > base.config
-  for w in oom bad noexec exit3 slow timeout big killed full flaky stubborn many cascade ok; do task "$w"; done
+  base_config; rm -f times.txt
+  # Independent runs, three at a time: each is mostly Nextflow starting and waiting.
+  printf "process.array=2\n" > array.config
+  printf "process.executor='local'\n" > local.config
+  for w in oom bad noexec exit3 slow timeout big killed full flaky stubborn many cascade; do together 3 task "$w"; done
+  together 3 nf array main.nf --w array -c array.config
+  together 3 nf local main.nf --w ok -c local.config
+  wait
+  # Last before -resume, which takes up the most recent run.
+  task ok
   cp ok.log first.log; nf cached main.nf --w ok -resume
-  printf "process.array=2\n" > array.config; nf array main.nf --w array -c array.config
-  printf "process.executor='local'\n" > local.config; nf local main.nf --w ok -c local.config
   expect "out of memory"          1 'Ran out of memory' "withName: 'OOM' \\{ memory = '256 MB' \\}" -- explain oom
   expect "command not found"      1 'command was not found' -- explain bad
   expect "not executable"         1 'could not be executed' -- explain noexec
@@ -87,11 +106,15 @@ tasks)
   expect "log as argument"        1 'script exited 3' -- nf-doctor explain exit3.log
   sed 's/jobId: [0-9]*;/jobId: 1;/' exit3.log > stale.log
   expect "reused job ID"          2 'another run' -- explain stale
+  # Without logs, from accounting: alice sees only her own jobs here, and is told so.
+  expect "usage: site"            0 'alice +MANY' 'By user:' "Every job found is alice's" -- nf-doctor usage -site -since now-1days
+  expect "usage: site, one user"  0 'alice +MANY' "!Every job found" -- nf-doctor usage -site -since now-1days -user alice
+  echo "Nextflow runs:"; sed 's/^/  /' times.txt
   ;;
 
 nodefail-start)
   printf "process.executor='slurm'\nprocess.clusterOptions='-w nfd-node2'\n" > pin.config
-  printf "process.executor='slurm'\n" > base.config
+  base_config
   nohup timeout 600 nextflow -c base.config -c pin.config -log nodefail.log run main.nf --w sleep </dev/null >nodefail.out 2>&1 &
   until [[ $(squeue -h -t R -n nf-SLEEPER -o %N) == nfd-node2 ]]; do sleep 2; done
   ;;
