@@ -19,3 +19,7 @@ Exit status: 0 nothing wrong, 1 problems found, 2 could not check.
 - [Examples](docs/examples.md)
 - [Limitations](docs/limitations.md)
 - [Development](docs/development.md)
+
+## License
+
+[MIT](LICENSE)
