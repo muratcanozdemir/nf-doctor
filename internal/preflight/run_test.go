@@ -18,12 +18,43 @@ type fakeSlurm struct {
 	testFn  func(args []string) (string, error)
 	calls   []string
 	nodes   string
+	trace   string // the dry run's trace; "" writes none
+	dryLog  string // the dry run's Nextflow log
+	dryOut  string // what the dry run prints
+	fail    bool   // the dry run exits non-zero even though it wrote a trace
 }
 
 func (f *fakeSlurm) run(_ time.Duration, name string, args ...string) (string, error) {
 	line := name + " " + strings.Join(args, " ")
 	f.calls = append(f.calls, line)
 	switch {
+	case name == "env":
+		var dir, log string
+		for i, a := range args {
+			switch a {
+			case "-c":
+				dir = filepath.Dir(args[i+1])
+			case "-log":
+				log = args[i+1]
+			}
+		}
+		if f.dryLog != "" {
+			if err := os.WriteFile(log, []byte(f.dryLog), 0o600); err != nil {
+				return "", err
+			}
+		}
+		if f.trace == "" {
+			return f.dryOut, errors.New("exit status 1")
+		}
+		if err := os.WriteFile(filepath.Join(dir, "trace.tsv"), []byte(f.trace), 0o600); err != nil {
+			return "", err
+		}
+		if f.fail {
+			return f.dryOut, errors.New("exit status 1")
+		}
+		return f.dryOut, nil
+	case name == "sinfo" && strings.Contains(line, "--format=%P"):
+		return "main*\nbig", nil
 	case name == "sinfo" && strings.Contains(line, "--format=%R"):
 		return "main\nmain\nbig", nil
 	case name == "sinfo" && strings.Contains(line, "--Node"):

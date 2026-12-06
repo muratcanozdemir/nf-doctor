@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -62,12 +63,12 @@ func TestCheckImagesWithoutAContainerTool(t *testing.T) {
 }
 
 func TestRunWithPipeline(t *testing.T) {
-	f := &fakeSlurm{probe: "OK|fine\n"}
+	f := &fakeSlurm{probe: "OK|fine\n", trace: traceHeader}
 	run := func(timeout time.Duration, name string, args ...string) (string, error) {
 		switch {
-		case name == "nextflow" && args[0] == "config":
+		case name == "env" && slices.Contains(args, "config"):
 			return "apptainer.enabled = true\napptainer.pullTimeout = '5 min'\napptainer.runOptions = '-B /a:/b'", nil
-		case name == "nextflow" && args[0] == "inspect":
+		case name == "env" && slices.Contains(args, "inspect"):
 			return `{"processes":[{"name":"A","container":"ubuntu:24.04"}]}`, nil
 		case name == "apptainer":
 			return "", nil
@@ -88,12 +89,12 @@ func TestInspectFailures(t *testing.T) {
 	boom := errors.New("exit status 1")
 	for _, failing := range []string{"config", "inspect"} {
 		run := func(_ time.Duration, _ string, args ...string) (string, error) {
-			if args[0] == failing {
+			if slices.Contains(args, failing) {
 				return "ERROR ~ boom", boom
 			}
 			return "", nil
 		}
-		if _, err := inspectPipeline("main.nf", "", run); !errors.Is(err, boom) {
+		if _, err := inspectPipeline("main.nf", "", t.TempDir(), run); !errors.Is(err, boom) {
 			t.Errorf("%s: %v", failing, err)
 		}
 	}

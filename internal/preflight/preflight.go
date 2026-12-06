@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/muratcanozdemir/nf-doctor/internal/command"
+	"github.com/muratcanozdemir/nf-doctor/internal/slurm"
 )
 
 // DefaultWait is how long to wait for each probe job unless told otherwise.
@@ -28,9 +29,10 @@ var ErrIncomplete = errors.New("some checks could not run")
 type Options struct {
 	Work, Partitions, Mem, Time, Cache string
 	Pipeline, Profile                  string
-	Account, QOS                       string
+	Account, QOS, ParamsFile           string
 	CPUs                               int
-	Wait, PullTimeout                  time.Duration
+	Wait, PullTimeout, DryRunTimeout   time.Duration
+	Attempts                           int // attempts per task to check in the dry run
 }
 
 //go:embed probe.sh
@@ -44,19 +46,6 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 	work, err := filepath.Abs(o.Work)
 	if err != nil {
 		return false, err
-	}
-	partitions := strings.FieldsFunc(o.Partitions, func(r rune) bool { return r == ',' || r == ' ' })
-	if o.Partitions == "" {
-		out, err := run(30*time.Second, "sinfo", "--noheader", "--format=%R")
-		if err != nil {
-			return false, fmt.Errorf("sinfo: %w: %s", err, out)
-		}
-		partitions = strings.Fields(out)
-		slices.Sort(partitions)
-		partitions = slices.Compact(partitions)
-	}
-	if len(partitions) == 0 {
-		return false, errors.New("no partitions found")
 	}
 	// The probe script and its output live in the work directory: if compute
 	// nodes cannot see it, no output comes back, which is itself the finding.
@@ -99,10 +88,10 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 		}
 		fmt.Fprintf(w, "  %-4s  %s\n", status, msg)
 	}
-	var local []string
+	var local, used []string
 	var runOptions string
 	if o.Pipeline != "" {
-		info, err := inspectPipeline(o.Pipeline, o.Profile, run)
+		info, err := inspectPipeline(o.Pipeline, o.Profile, dir, run)
 		if info.config != nil {
 			fmt.Fprintln(w, "nextflow")
 			knownBugs(info.config, run, report)
@@ -121,6 +110,27 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 		} else {
 			local = checkImages(images, o.Cache, dir, o.PullTimeout, run, report)
 		}
+		fmt.Fprintln(w, "process requests (from a dry run with stubs; nothing is submitted)")
+		d, err := runDryRun(o, dir, run)
+		if err != nil {
+			return false, err
+		}
+		used = checkRequests(d, info.config, as, run, report)
+	}
+	partitions := strings.FieldsFunc(o.Partitions, func(r rune) bool { return r == ',' || r == ' ' })
+	if o.Partitions == "" && len(used) > 0 {
+		partitions = used
+	} else if o.Partitions == "" {
+		out, err := run(30*time.Second, "sinfo", "--noheader", "--format=%R")
+		if err != nil {
+			return false, fmt.Errorf("sinfo: %w: %s", err, out)
+		}
+		partitions = strings.Fields(out)
+		slices.Sort(partitions)
+		partitions = slices.Compact(partitions)
+	}
+	if len(partitions) == 0 {
+		return false, errors.New("no partitions found")
 	}
 	for _, p := range partitions {
 		fmt.Fprintf(w, "partition %s\n", p)
@@ -200,58 +210,25 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 	return ok, nil
 }
 
-func checkTime(partition, request string, run command.Runner, report func(string, string)) {
+// checkTime reports a request over the partition time limit; it returns false then.
+func checkTime(partition, request string, run command.Runner, report func(string, string)) bool {
 	limit, err := run(30*time.Second, "sinfo", "--noheader", "--partition="+partition, "--format=%l")
 	if err != nil {
 		report("WARN", "could not read the partition time limit")
-		return
+		return true
 	}
 	limit = strings.TrimSpace(strings.Split(limit, "\n")[0])
-	longest, longestOK := slurmSeconds(limit)
-	want, wantOK := slurmSeconds(request)
+	longest, longestOK := slurm.Seconds(limit)
+	want, wantOK := slurm.Seconds(request)
 	switch {
 	case limit == "infinite":
 	case !longestOK || !wantOK:
 		report("WARN", fmt.Sprintf("could not compare time %q with the partition limit %q", request, limit))
 	case want > longest:
 		report("FAIL", fmt.Sprintf("time %s exceeds the partition limit %s", request, limit))
+		return false
 	}
-}
-
-// slurmSeconds parses Slurm's time syntax: M, M:S, H:M:S, D-H, D-H:M, D-H:M:S.
-func slurmSeconds(s string) (int, bool) {
-	days, rest, hasDays := strings.Cut(s, "-")
-	if !hasDays {
-		days, rest = "0", s
-	}
-	d, err := strconv.Atoi(days)
-	if err != nil {
-		return 0, false
-	}
-	var n []int
-	for part := range strings.SplitSeq(rest, ":") {
-		v, err := strconv.Atoi(part)
-		if err != nil {
-			return 0, false
-		}
-		n = append(n, v)
-	}
-	if len(n) > 3 {
-		return 0, false
-	}
-	var h, m, sec int
-	switch {
-	case hasDays:
-		n = append(n, 0, 0)
-		h, m, sec = n[0], n[1], n[2]
-	case len(n) == 1:
-		m = n[0]
-	case len(n) == 2:
-		m, sec = n[0], n[1]
-	default:
-		h, m, sec = n[0], n[1], n[2]
-	}
-	return ((d*24+h)*60+m)*60 + sec, true
+	return true
 }
 
 // probeCache is the cache the compute node should be able to read. A directory

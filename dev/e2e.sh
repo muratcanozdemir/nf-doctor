@@ -32,7 +32,7 @@ for n in nfd-node1 nfd-node2; do docker exec $n systemctl restart slurmd; done
 root sh -c 'until [ "$(sinfo -h -p main -t idle -o %D)" = 2 ]; do sleep 2; done'
 docker exec $HEAD sh -c 'command -v bash-static >/dev/null || apt-get install -y -qq bash-static >/dev/null; cp /usr/bin/bash-static /shared/bash-static'
 root su - alice -c 'rm -rf /shared/alice/e2e; mkdir -p /shared/alice/e2e'
-for f in main.nf images.nf cluster.sh; do
+for f in main.nf images.nf requests.nf cluster.sh; do
   docker exec -i $HEAD su - alice -c "cat > /shared/alice/e2e/$f" < "$HERE/e2e/$f"
 done
 
@@ -48,6 +48,7 @@ phase nodefail-check
 root sh -c 'until [ "$(sinfo -h -p main -t idle -o %D)" = 2 ]; do sleep 2; done'
 
 echo "==> preflight"; phase preflight
+echo "==> preflight: process requests"; phase requests
 echo "==> examples"
 tar -C "$ROOT" -c examples | docker exec -i $HEAD su - alice -c 'tar -C /shared/alice/e2e -x'
 phase examples

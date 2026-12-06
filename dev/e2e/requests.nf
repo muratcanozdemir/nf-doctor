@@ -1,0 +1,34 @@
+// Processes whose requests the preflight dry run must check. A script that
+// runs for real writes REAL-RAN, which the test treats as a failure.
+params.outdir = 'results'
+process FITS     { cpus 2; memory '1 GB'; time '30m'; input: val x; output: val x
+  script: 'echo FITS >> REAL-RAN'
+  stub: 'true' }
+process HUGE     { cpus 64; memory '900 GB'; input: val x
+  script: 'echo HUGE >> REAL-RAN'
+  stub: 'true' }
+process LONGQ    { time '3d'; input: val x
+  script: 'echo LONGQ >> REAL-RAN'
+  stub: 'true' }
+process ESCALATE { memory { 10.GB * task.attempt }; input: val x
+  script: 'echo ESCALATE >> REAL-RAN'
+  stub: 'true' }
+process BADQOS   { clusterOptions '--qos=tiny'; time '2h'; input: val x
+  script: 'echo BADQOS >> REAL-RAN'
+  stub: 'true' }
+process NOSTUB   { input: val x; output: path 'f.txt'
+  script: 'echo NOSTUB >> REAL-RAN; touch f.txt' }
+process NEEDSFILE { input: path f
+  script: 'echo NEEDSFILE >> REAL-RAN'
+  stub: 'true' }
+process PUBLISH  { publishDir params.outdir; input: val x; output: path 'r.txt'
+  script: 'echo PUBLISH >> REAL-RAN; touch r.txt'
+  stub: 'touch r.txt' }
+
+workflow {
+    if (params.input) channel.fromPath(params.input, checkIfExists: true).view()
+    ch = channel.of('a', 'b')
+    FITS(ch); HUGE(ch); LONGQ(ch); ESCALATE(ch); BADQOS(ch); PUBLISH(ch)
+    NEEDSFILE(NOSTUB(ch))
+}
+params.input = null

@@ -1,0 +1,360 @@
+package preflight
+
+import (
+	_ "embed" // for dryrun.config
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/muratcanozdemir/nf-doctor/internal/command"
+)
+
+//go:embed dryrun.config
+var dryRunConfig string
+
+// request is what Nextflow would submit for one process, as resolved by a dry run.
+type request struct {
+	cpus           int
+	memMB          int64  // 0: no memory directive, Slurm's default applies
+	time           string // Slurm time syntax, "" if none
+	queue          string
+	clusterOptions string
+}
+
+// dryRun is what a stub run of the pipeline revealed.
+type dryRun struct {
+	requests  map[string][]request // by process name, then attempt
+	noStub    []string             // processes whose request was resolved but which have no stub
+	unreached []string             // processes defined in the run that never created a task
+	startErr  string               // why the pipeline did not start, if it did not
+	stopErr   string               // why it stopped early, if it did after some tasks
+}
+
+// dryRunReplacer fills in dryrun.config's placeholders.
+func dryRunReplacer(trace string, attempts int) *strings.Replacer {
+	return strings.NewReplacer("TRACE_FILE", trace, "ATTEMPTS", strconv.Itoa(max(1, attempts)))
+}
+
+// runDryRun runs the pipeline with -stub-run, locally, with publishing and
+// containers off, in a temporary directory, and records each task's request.
+func runDryRun(o Options, dir string, run command.Runner) (dryRun, error) {
+	var d dryRun
+	trace := filepath.Join(dir, "trace.tsv")
+	config := filepath.Join(dir, "dryrun.config")
+	if err := os.WriteFile(config, []byte(dryRunReplacer(trace, o.Attempts).Replace(dryRunConfig)), 0o600); err != nil {
+		return d, err
+	}
+	log := filepath.Join(dir, "nextflow.log")
+	args := []string{
+		// Keep the dry run out of the launch directory's history and cache.
+		"NXF_CACHE_DIR=" + filepath.Join(dir, "cache"), "NXF_ANSI_LOG=false",
+		"nextflow", "-log", log, "run", o.Pipeline, "-stub-run", "-ansi-log", "false",
+		"-work-dir", filepath.Join(dir, "work"), "-c", config,
+		// Pipelines that publish through params.outdir write here instead.
+		"--outdir", filepath.Join(dir, "outdir"),
+	}
+	if o.Profile != "" {
+		args = append(args, "-profile", o.Profile)
+	}
+	if o.ParamsFile != "" {
+		args = append(args, "-params-file", o.ParamsFile)
+	}
+	out, runErr := run(o.DryRunTimeout, "env", args...)
+	logText, _ := os.ReadFile(log)
+	data, err := os.ReadFile(trace)
+	if err != nil {
+		if runErr == nil {
+			return d, fmt.Errorf("the dry run wrote no trace: %w", err)
+		}
+		d.startErr = startError(out, runErr)
+		return d, nil
+	}
+	d.requests, d.noStub, err = parseTrace(string(data))
+	if err != nil {
+		return d, err
+	}
+	// Failed tasks are ignored, so a failed run means the pipeline itself
+	// stopped: its parameters, inputs or code.
+	if runErr != nil {
+		if len(d.requests) == 0 {
+			d.startErr = startError(out, runErr)
+			return d, nil
+		}
+		d.stopErr = startError(out, runErr)
+	}
+	for _, name := range definedProcesses(string(logText)) {
+		if _, found := d.requests[name]; !found {
+			d.unreached = append(d.unreached, name)
+		}
+	}
+	return d, nil
+}
+
+func startError(out string, err error) string {
+	for line := range strings.SplitSeq(out, "\n") {
+		if msg, found := strings.CutPrefix(strings.TrimSpace(line), "ERROR ~ "); found {
+			return msg
+		}
+	}
+	return command.OneLine(lastLines(out, 3), err)
+}
+
+func lastLines(s string, n int) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	return strings.Join(lines[max(0, len(lines)-n):], "\n")
+}
+
+var createdProcess = regexp.MustCompile(`Creating process '([^']+)'`)
+
+func definedProcesses(log string) []string {
+	var names []string
+	for _, m := range createdProcess.FindAllStringSubmatch(log, -1) {
+		names = append(names, m[1])
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+// parseTrace reads the dry run's trace: process, tag, attempt, cpus, memory, time, queue.
+func parseTrace(text string) (map[string][]request, []string, error) {
+	requests := map[string][]request{}
+	noStub := map[string]bool{}
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	for _, line := range lines[min(1, len(lines)):] {
+		f := strings.Split(line, "\t")
+		if len(f) != 7 {
+			return nil, nil, fmt.Errorf("unexpected trace line %q", line)
+		}
+		process, tag := f[0], f[1]
+		_, rest, _ := strings.Cut(tag, "|")
+		kind, options, _ := strings.Cut(rest, "|")
+		if kind == "nostub" {
+			noStub[process] = true
+		}
+		attempt, err := strconv.Atoi(f[2])
+		if err != nil || attempt < 1 {
+			return nil, nil, fmt.Errorf("cannot read attempt %q of %s", f[2], process)
+		}
+		r := request{clusterOptions: options}
+		r.cpus, _ = strconv.Atoi(f[3])
+		var ok bool
+		if r.memMB, ok = nextflowMemoryMB(f[4]); !ok {
+			return nil, nil, fmt.Errorf("cannot read memory %q of %s", f[4], process)
+		}
+		if r.time, ok = nextflowDuration(f[5]); !ok {
+			return nil, nil, fmt.Errorf("cannot read time %q of %s", f[5], process)
+		}
+		if f[6] != "-" {
+			r.queue = f[6]
+		}
+		// The first task of a process stands for all of its tasks.
+		if attempts := requests[process]; len(attempts) == attempt-1 {
+			requests[process] = append(attempts, r)
+		}
+	}
+	return requests, slices.Sorted(maps.Keys(noStub)), nil
+}
+
+// nextflowMemoryMB converts Nextflow's "100 GB" to megabytes, as its Slurm
+// executor does with toMega(). "-" means no memory was requested.
+func nextflowMemoryMB(s string) (int64, bool) {
+	if s == "-" || s == "" {
+		return 0, true
+	}
+	value, unit, found := strings.Cut(s, " ")
+	if !found {
+		return 0, false
+	}
+	n, err := strconv.ParseFloat(value, 64)
+	if err != nil {
+		return 0, false
+	}
+	shift := map[string]uint{"B": 0, "KB": 10, "MB": 20, "GB": 30, "TB": 40, "PB": 50}[unit]
+	if shift == 0 && unit != "B" {
+		return 0, false
+	}
+	return int64(n*float64(int64(1)<<shift)) >> 20, true
+}
+
+// nextflowDuration converts Nextflow's "1d 2h 3m 4s" to Slurm's "1-02:03:04".
+func nextflowDuration(s string) (string, bool) {
+	if s == "-" || s == "" {
+		return "", true
+	}
+	var total time.Duration
+	for part := range strings.FieldsSeq(s) {
+		i := strings.IndexFunc(part, func(r rune) bool { return (r < '0' || r > '9') && r != '.' })
+		if i <= 0 {
+			return "", false
+		}
+		n, err := strconv.ParseFloat(part[:i], 64)
+		if err != nil {
+			return "", false
+		}
+		unit := map[string]time.Duration{"ms": time.Millisecond, "s": time.Second, "m": time.Minute, "h": time.Hour, "d": 24 * time.Hour}[part[i:]]
+		if unit == 0 {
+			return "", false
+		}
+		total += time.Duration(n * float64(unit))
+	}
+	secs := int64((total + time.Second - 1) / time.Second)
+	return fmt.Sprintf("%d-%02d:%02d:%02d", secs/86400, secs%86400/3600, secs%3600/60, secs%60), true
+}
+
+// sbatchArgs are the options Nextflow's Slurm executor would submit for a request.
+func (r request) sbatchArgs(perCPU bool, defaultPartition string) []string {
+	var args []string
+	if r.queue != "" {
+		args = append(args, "--partition="+r.queue)
+	} else if defaultPartition != "" && !hasPartition(r.clusterOptions) {
+		args = append(args, "--partition="+defaultPartition)
+	}
+	if r.cpus > 1 {
+		args = append(args, "--cpus-per-task="+strconv.Itoa(r.cpus))
+	}
+	switch {
+	case r.memMB == 0:
+	case perCPU:
+		args = append(args, fmt.Sprintf("--mem-per-cpu=%dM", r.memMB/int64(max(1, r.cpus))))
+	default:
+		args = append(args, fmt.Sprintf("--mem=%dM", r.memMB))
+	}
+	if r.time != "" {
+		args = append(args, "--time="+r.time)
+	}
+	return append(args, strings.Fields(r.clusterOptions)...)
+}
+
+func hasPartition(options string) bool {
+	for f := range strings.FieldsSeq(options) {
+		if f == "-p" || strings.HasPrefix(f, "--partition") || (strings.HasPrefix(f, "-p") && len(f) > 2) {
+			return true
+		}
+	}
+	return false
+}
+
+// partition is the partition a request goes to, for the time-limit check.
+func (r request) partition(defaultPartition string) string {
+	if r.queue != "" {
+		return r.queue
+	}
+	fields := strings.Fields(r.clusterOptions)
+	for i, f := range fields {
+		switch {
+		case (f == "-p" || f == "--partition") && i+1 < len(fields):
+			return fields[i+1]
+		case strings.HasPrefix(f, "--partition="):
+			return strings.TrimPrefix(f, "--partition=")
+		case strings.HasPrefix(f, "-p") && len(f) > 2:
+			return f[2:]
+		}
+	}
+	return defaultPartition
+}
+
+func (r request) String() string {
+	parts := []string{fmt.Sprintf("%d CPU", r.cpus)}
+	if r.memMB > 0 {
+		parts = append(parts, humanMB(r.memMB))
+	} else {
+		parts = append(parts, "default memory")
+	}
+	if r.time != "" {
+		parts = append(parts, r.time)
+	}
+	if r.clusterOptions != "" {
+		parts = append(parts, "options "+r.clusterOptions)
+	}
+	return strings.Join(parts, ", ")
+}
+
+func humanMB(mb int64) string {
+	if mb >= 1024 && mb%1024 == 0 {
+		return fmt.Sprintf("%d GB", mb/1024)
+	}
+	return fmt.Sprintf("%d MB", mb)
+}
+
+// checkRequests asks the scheduler about each distinct request, the way
+// Nextflow would submit it, and reports which processes Slurm would refuse.
+func checkRequests(d dryRun, config map[string]string, extra []string, run command.Runner, report func(string, string)) (partitions []string) {
+	if d.startErr != "" {
+		report("FAIL", "the pipeline did not start in a dry run: "+d.startErr)
+		return nil
+	}
+	if d.stopErr != "" {
+		report("FAIL", "the pipeline stopped during the dry run: "+d.stopErr)
+	}
+	if executor := config["process.executor"]; executor != "slurm" {
+		report("WARN", fmt.Sprintf("process.executor is %q, not slurm: requests not checked", executor))
+		return nil
+	}
+	defaultPartition := ""
+	if out, err := run(30*time.Second, "sinfo", "--noheader", "--format=%P"); err == nil {
+		for p := range strings.FieldsSeq(out) {
+			if name, found := strings.CutSuffix(p, "*"); found {
+				defaultPartition = name
+			}
+		}
+	}
+	perCPU := config["executor.perCpuMemAllocation"] == "true" || config["executor.$slurm.perCpuMemAllocation"] == "true"
+
+	// One sbatch call per distinct request answers for every task that asks for it.
+	byRequest := map[string][]string{}
+	keys := map[string]request{}
+	for name, attempts := range d.requests {
+		for i, r := range attempts {
+			who := name
+			if i > 0 {
+				who = fmt.Sprintf("%s on retry %d", name, i)
+			}
+			key := fmt.Sprintf("%+v", r)
+			byRequest[key] = append(byRequest[key], who)
+			keys[key] = r
+		}
+	}
+	refused := map[string]bool{}
+	for _, key := range slices.Sorted(maps.Keys(byRequest)) {
+		r, names := keys[key], byRequest[key]
+		slices.Sort(names)
+		who := strings.Join(names, ", ")
+		p := r.partition(defaultPartition)
+		if p != "" && !slices.Contains(partitions, p) {
+			partitions = append(partitions, p)
+		}
+		args := append(append([]string{"--test-only"}, r.sbatchArgs(perCPU, defaultPartition)...), extra...)
+		out, err := run(30*time.Second, "sbatch", append(args, "--wrap=true")...)
+		ok := err == nil
+		if !ok {
+			report("FAIL", fmt.Sprintf("Slurm refuses %s (%s): %s", who, r, command.OneLine(out, err)))
+		}
+		if r.time != "" && p != "" {
+			ok = checkTime(p, r.time, run, func(status, msg string) { report(status, who+": "+msg) }) && ok
+		}
+		if !ok {
+			for _, n := range names {
+				name, _, _ := strings.Cut(n, " on retry ")
+				refused[name] = true
+			}
+		}
+	}
+	if fits := len(d.requests) - len(refused); fits > 0 {
+		report("OK", fmt.Sprintf("Slurm accepts every request of %d of %d processes", fits, len(d.requests)))
+	}
+	for _, name := range d.noStub {
+		report("INFO", name+" has no stub, so it was not run: its request was checked, but processes that need its files were not reached")
+	}
+	if len(d.unreached) > 0 {
+		report("SKIP", fmt.Sprintf("%d processes created no task in the dry run, so their requests were not checked: %s",
+			len(d.unreached), strings.Join(d.unreached, ", ")))
+	}
+	slices.Sort(partitions)
+	return partitions
+}

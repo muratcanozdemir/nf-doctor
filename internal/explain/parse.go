@@ -18,12 +18,16 @@ type runLog struct {
 	rejected   []string          // sbatch error lines
 	pullFailed map[string]string // image to reason
 	timeoutBug bool              // nextflow-io/nextflow#6517
+	abortedBy  string            // task whose failure stopped the run
+	killedRest bool              // Nextflow cancelled running tasks when it stopped
+	finished   bool              // Nextflow reached its normal end
 }
 
 var (
 	submittedLine = regexp.MustCompile(`\[SLURM\] submitted process (.+) > jobId: (\d+); workDir: (.+)`)
 	completedLine = regexp.MustCompile(`Task completed > TaskHandler\[jobId: (\d+(?:_\d+)?); id: \d+; name: (.+?); status: .*?; workDir: (.+?)(?: started: .*)?\]`)
 	retryLine     = regexp.MustCompile(`Re-submitted process > (.+)`)
+	abortLine     = regexp.MustCompile(`Error executing process > '(.+)'`)
 	pullLine      = regexp.MustCompile(`command: (?:apptainer|singularity) +pull .* (\S+) > /dev/null`)
 )
 
@@ -48,6 +52,15 @@ func parseLog(text string) runLog {
 		}
 		if m := completedLine.FindStringSubmatch(line); m != nil {
 			log.completed[m[1]] = task{m[2], m[1], m[3]}
+		}
+		if m := abortLine.FindStringSubmatch(line); m != nil && log.abortedBy == "" {
+			log.abortedBy = m[1]
+		}
+		switch {
+		case strings.Contains(line, "Killing running tasks"):
+			log.killedRest = true
+		case strings.Contains(line, "Execution complete -- Goodbye"):
+			log.finished = true
 		}
 		if m := retryLine.FindStringSubmatch(line); m != nil {
 			log.retried[m[1]] = true

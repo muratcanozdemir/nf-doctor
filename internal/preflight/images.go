@@ -21,21 +21,25 @@ type pipelineInfo struct {
 	config map[string]string // flattened configuration
 }
 
-func inspectPipeline(pipeline, profile string, run command.Runner) (pipelineInfo, error) {
-	inspect := []string{"inspect", pipeline, "-format", "json"}
-	config := []string{"config", pipeline, "-flat"}
+// inspectPipeline reads the pipeline's configuration and containers. Nextflow's
+// cache and plugin state, and the work directory inspect creates, go to
+// scratch, not the launch directory.
+func inspectPipeline(pipeline, profile, scratch string, run command.Runner) (pipelineInfo, error) {
+	env := []string{"NXF_CACHE_DIR=" + filepath.Join(scratch, "inspect"), "NXF_WORK=" + filepath.Join(scratch, "inspect-work"), "nextflow"}
+	inspect := append(slices.Clone(env), "-q", "inspect", pipeline, "-format", "json")
+	config := append(slices.Clone(env), "-q", "config", pipeline, "-flat")
 	if profile != "" {
 		inspect = append(inspect, "-profile", profile)
 		config = append(config, "-profile", profile)
 	}
 	var info pipelineInfo
 	// Configuration first: it is still worth reporting on if inspect fails.
-	out, err := run(2*time.Minute, "nextflow", config...)
+	out, err := run(2*time.Minute, "env", config...)
 	if err != nil {
 		return info, fmt.Errorf("nextflow config: %w: %s", err, out)
 	}
 	info.config = parseConfig(out)
-	out, err = run(5*time.Minute, "nextflow", inspect...)
+	out, err = run(5*time.Minute, "env", inspect...)
 	if err != nil {
 		return info, fmt.Errorf("nextflow inspect: %w: %s", err, out)
 	}
