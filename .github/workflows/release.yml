@@ -30,6 +30,10 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # Build provenance, which gh attestation verify checks.
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,3 +60,76 @@ jobs:
         env:
           TAG: ${{ needs.release-please.outputs.tag }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/checksums.txt
+            dist/wheels/*.whl
+  # Trusted publishing: PyPI accepts this workflow's OIDC token, no stored secret. Set
+  # the repository variable PYPI_PUBLISH to true once the publisher is configured on PyPI
+  # (docs/development.md).
+  pypi:
+    needs: [release-please, goreleaser]
+    if: needs.release-please.outputs.created == 'true' && vars.PYPI_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/nf-doctor/
+    permissions:
+      id-token: write
+    steps:
+      # The wheels as published on the release, not rebuilt.
+      - run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.whl' --dir dist
+        env:
+          TAG: ${{ needs.release-please.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+  # Installs what was published, as users will, on both architectures.
+  verify:
+    needs: [release-please, goreleaser, pypi]
+    if: always() && needs.release-please.outputs.created == 'true' && needs.goreleaser.result == 'success' && needs.pypi.result != 'failure'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+            machine: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+            machine: aarch64
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      attestations: read
+    env:
+      TAG: ${{ needs.release-please.outputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Tarball
+        run: |
+          mkdir tarball && cd tarball
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern checksums.txt --pattern "*_linux_${{ matrix.arch }}.tar.gz"
+          sha256sum --check --ignore-missing checksums.txt
+          gh attestation verify ./*.tar.gz --repo "$GITHUB_REPOSITORY"
+          tar xzf ./*.tar.gz nf-doctor
+          test "$(./nf-doctor version)" = "${TAG#v}"
+      - name: Wheel from the release
+        run: |
+          mkdir wheel && cd wheel
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "*_${{ matrix.machine }}.whl"
+          gh attestation verify ./*.whl --repo "$GITHUB_REPOSITORY"
+          python3 -m venv venv
+          venv/bin/pip install --no-index ./*.whl
+          test "$(venv/bin/nf-doctor version)" = "${TAG#v}"
+      - name: Wheel from PyPI
+        if: needs.pypi.result == 'success'
+        run: |
+          python3 -m venv pypi
+          # The index can take a little while to serve a new version.
+          for i in 1 2 3 4 5 6; do
+            pypi/bin/pip install --no-cache-dir "nf-doctor==${TAG#v}" && break
+            sleep 20
+          done
+          test "$(pypi/bin/nf-doctor version)" = "${TAG#v}"
