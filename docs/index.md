@@ -15,7 +15,8 @@ For people who run Nextflow pipelines on Slurm.
   job is pending, and which will never start. It uses Slurm accounting and the task work
   directories, and can write a redacted bundle for the cluster admins.
 - **`nf-doctor usage`** compares what successful runs asked Slurm for with what they used,
-  per process, and suggests smaller requests.
+  per process, and suggests smaller requests: from your logs if you run pipelines, or,
+  for admins, from every user's jobs in Slurm's accounting.
 
 It is one static binary. Its rules are fixed and it sends nothing anywhere.
 

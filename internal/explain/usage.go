@@ -20,12 +20,23 @@ type UsageOptions struct {
 	Logs     []string
 	JSON     bool
 	MinTasks int // suggest settings only for processes with this many successful tasks
+	// Site reads every user's Nextflow jobs from Slurm's accounting instead of
+	// logs: for admins, who do not have the users' logs.
+	Site         bool
+	Since, Until string // as sacct -S and -E take them
+	Users        string // comma-separated; default all
+	Accounts     string // comma-separated; default all
 }
 
 // ProcessUsage is what one process's successful tasks asked for and used.
 type ProcessUsage struct {
+	User    string `json:"user,omitempty"` // with -site
 	Process string `json:"process"`
-	Tasks   int    `json:"tasks"` // successful tasks measured
+	// Selector is the withName pattern that selects the process. From a log it
+	// is the process name; from accounting alone it is a pattern, since job
+	// names have ":" replaced with "_".
+	Selector string `json:"selector"`
+	Tasks    int    `json:"tasks"` // successful tasks measured
 	// Requests and use, the largest over the tasks.
 	CPUs        int     `json:"cpus"`
 	CPUsUsed    float64 `json:"cpus_used"` // most cores kept busy on average over a task
@@ -44,8 +55,16 @@ type ProcessUsage struct {
 
 // UsageReport is the summary over one or more runs.
 type UsageReport struct {
-	Logs      []string       `json:"logs"`
+	Logs []string `json:"logs,omitempty"`
+	// With -site: the period read, and the totals per user.
+	Site      bool           `json:"site,omitempty"`
+	Since     string         `json:"since,omitempty"`
+	Until     string         `json:"until,omitempty"`
+	Users     []UserUsage    `json:"users,omitempty"`
 	Processes []ProcessUsage `json:"processes"`
+	// OnlyCaller is set when -site found only the caller's own jobs, which is
+	// what Slurm shows other users when PrivateData hides jobs.
+	OnlyCaller string `json:"only_caller,omitempty"`
 	// Jobs sacct had no complete record of, left out.
 	Skipped int `json:"skipped_jobs"`
 }
@@ -53,7 +72,11 @@ type UsageReport struct {
 // Usage compares what successful tasks asked Slurm for with what they used,
 // over one or more runs, and suggests smaller requests where they are safe.
 func Usage(o UsageOptions, run command.Runner, w io.Writer) error {
-	r, err := measure(o, run)
+	measureFn := measure
+	if o.Site {
+		measureFn = measureSite
+	}
+	r, err := measureFn(o, run)
 	if err != nil {
 		return err
 	}
@@ -71,7 +94,7 @@ func measure(o UsageOptions, run command.Runner) (*UsageReport, error) {
 	byName := map[string]*ProcessUsage{}
 	get := func(name string) *ProcessUsage {
 		if byName[name] == nil {
-			byName[name] = &ProcessUsage{Process: name}
+			byName[name] = &ProcessUsage{Process: name, Selector: name}
 		}
 		return byName[name]
 	}
@@ -94,61 +117,84 @@ func measure(o UsageOptions, run command.Runner) (*UsageReport, error) {
 		}
 		attempts, _, _ := join(log, jobs)
 		for _, a := range attempts {
-			p := get(a.process())
-			switch {
-			case a.state == "OUT_OF_MEMORY":
-				p.MemoryFailed++
-				continue
-			case a.state == "TIMEOUT" || a.exit == "12:0":
-				p.TimeFailed++
-				continue
-			case a.state != "COMPLETED":
-				continue
-			}
-			req, memOK := requestMB(a.job)
-			limit, limitOK := slurm.Seconds(a.limit)
-			ran, ranOK := slurm.Seconds(a.elapsed)
-			if !memOK || !limitOK || !ranOK || a.cpus == 0 {
-				r.Skipped++
-				continue
-			}
-			peak := a.maxRSS
+			peak := 0.0
 			if a.task.workDir != "" {
-				peak = max(peak, tracePeakMB(filepath.Join(a.task.workDir, ".command.trace")))
+				peak = tracePeakMB(filepath.Join(a.task.workDir, ".command.trace"))
 			}
-			// sacct rounds to whole seconds: a task that took less ran 0 s and used
-			// no measurable CPU time, and reserved nothing for long.
-			hours := float64(ran) / 3600
-			used := 0.0
-			if ran > 0 {
-				used = float64(a.cpuSeconds) / float64(ran)
+			if !get(a.process()).add(a.job, peak) {
+				r.Skipped++
 			}
-			p.Tasks++
-			p.CPUs = max(p.CPUs, a.cpus)
-			p.CPUsUsed = max(p.CPUsUsed, used)
-			p.MemoryMB = max(p.MemoryMB, req)
-			p.PeakMB = max(p.PeakMB, peak)
-			p.TimeSeconds = max(p.TimeSeconds, limit)
-			p.LongestSecs = max(p.LongestSecs, ran)
-			p.IdleCPUHours += max(0, float64(a.cpus)-used) * hours
-			p.IdleMemGBHrs += max(0, req-peak) / 1024 * hours
 		}
 	}
-	for _, p := range byName {
+	r.Processes = collect(byName, o.MinTasks)
+	return r, nil
+}
+
+// add counts one job of the process. A job that ran out of memory or time is
+// counted as such; other unsuccessful jobs are not measured. It reports false
+// for a successful job without a complete accounting record, which is left out.
+// tracePeak is the trace's peak_rss in MB, 0 if unknown.
+func (p *ProcessUsage) add(j job, tracePeak float64) bool {
+	switch {
+	case j.state == "OUT_OF_MEMORY":
+		p.MemoryFailed++
+		return true
+	case j.state == "TIMEOUT" || j.exit == "12:0":
+		p.TimeFailed++
+		return true
+	case j.state != "COMPLETED":
+		return true
+	}
+	req, memOK := requestMB(j)
+	limit, limitOK := slurm.Seconds(j.limit)
+	ran, ranOK := slurm.Seconds(j.elapsed)
+	if !memOK || !limitOK || !ranOK || j.cpus == 0 {
+		return false
+	}
+	peak := max(j.maxRSS, tracePeak)
+	// sacct rounds to whole seconds: a task that took less ran 0 s and used
+	// no measurable CPU time, and reserved nothing for long.
+	hours := float64(ran) / 3600
+	used := 0.0
+	if ran > 0 {
+		used = float64(j.cpuSeconds) / float64(ran)
+	}
+	p.Tasks++
+	p.CPUs = max(p.CPUs, j.cpus)
+	p.CPUsUsed = max(p.CPUsUsed, used)
+	p.MemoryMB = max(p.MemoryMB, req)
+	p.PeakMB = max(p.PeakMB, peak)
+	p.TimeSeconds = max(p.TimeSeconds, limit)
+	p.LongestSecs = max(p.LongestSecs, ran)
+	p.IdleCPUHours += max(0, float64(j.cpus)-used) * hours
+	p.IdleMemGBHrs += max(0, req-peak) / 1024 * hours
+	return true
+}
+
+// collect sizes suggestions and orders the processes: most idle resources
+// first, since that is where a change saves the most.
+func collect(byKey map[string]*ProcessUsage, minTasks int) []ProcessUsage {
+	var list []ProcessUsage
+	for _, p := range byKey {
 		if p.Tasks > 0 || p.MemoryFailed > 0 || p.TimeFailed > 0 {
-			p.suggest(o.MinTasks)
-			r.Processes = append(r.Processes, *p)
+			p.suggest(minTasks)
+			list = append(list, *p)
 		}
 	}
-	// Most idle resources first: that is where a change saves the most.
-	slices.SortFunc(r.Processes, func(a, b ProcessUsage) int {
-		if c := -cmpFloat(a.IdleCPUHours+a.IdleMemGBHrs/4, b.IdleCPUHours+b.IdleMemGBHrs/4); c != 0 {
+	slices.SortFunc(list, func(a, b ProcessUsage) int {
+		if c := -cmpFloat(a.idle(), b.idle()); c != 0 {
+			return c
+		}
+		if c := strings.Compare(a.User, b.User); c != 0 {
 			return c
 		}
 		return strings.Compare(a.Process, b.Process)
 	})
-	return r, nil
+	return list
 }
+
+// idle weighs idle memory against idle cores at 4 GB a core.
+func (p ProcessUsage) idle() float64 { return p.IdleCPUHours + p.IdleMemGBHrs/4 }
 
 func cmpFloat(a, b float64) int {
 	switch {
@@ -199,20 +245,30 @@ func (p *ProcessUsage) suggest(minTasks int) {
 
 func (r *UsageReport) writeText(w io.Writer, minTasks int) {
 	if len(r.Processes) == 0 {
-		fmt.Fprintln(w, "No Slurm jobs with accounting records in these logs.")
+		if r.Site {
+			fmt.Fprintf(w, "No Nextflow jobs in Slurm's accounting from %s to %s.\n", r.Since, r.Until)
+		} else {
+			fmt.Fprintln(w, "No Slurm jobs with accounting records in these logs.")
+		}
 		return
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	user := func(ProcessUsage) string { return "" }
+	if r.Site {
+		fmt.Fprintf(w, "Nextflow jobs in Slurm's accounting from %s to %s.\n\n", r.Since, r.Until)
+		fmt.Fprint(tw, "user\t")
+		user = func(p ProcessUsage) string { return p.User + "\t" }
+	}
 	fmt.Fprintln(tw, "process\ttasks\tcpus\tcpus used\tmemory\tpeak\ttime\tlongest\tidle cpu-h\tidle GB-h\t")
 	var idleCPU, idleMem float64
 	for _, p := range r.Processes {
 		idleCPU += p.IdleCPUHours
 		idleMem += p.IdleMemGBHrs
 		if p.Tasks == 0 {
-			fmt.Fprintf(tw, "%s\t0\t\t\t\t\t\t\t\t\t\n", p.Process)
+			fmt.Fprintf(tw, "%s%s\t0\t\t\t\t\t\t\t\t\t\n", user(p), p.Process)
 			continue
 		}
-		fmt.Fprintf(tw, "%s\t%d\t%d\t%.1f\t%s\t%s\t%s\t%s\t%.1f\t%.1f\t\n", p.Process, p.Tasks, p.CPUs, p.CPUsUsed,
+		fmt.Fprintf(tw, "%s%s\t%d\t%d\t%.1f\t%s\t%s\t%s\t%s\t%.1f\t%.1f\t\n", user(p), p.Process, p.Tasks, p.CPUs, p.CPUsUsed,
 			slurm.HumanMB(p.MemoryMB), slurm.HumanMB(p.PeakMB), hms(p.TimeSeconds), hms(p.LongestSecs), p.IdleCPUHours, p.IdleMemGBHrs)
 	}
 	_ = tw.Flush() // writes to w; its errors are w's
@@ -221,47 +277,85 @@ func (r *UsageReport) writeText(w io.Writer, minTasks int) {
 		fmt.Fprintf(w, " (%d jobs without a complete accounting record left out)", r.Skipped)
 	}
 	fmt.Fprintln(w, ".")
-	fmt.Fprintln(w, "cpus used is the busiest task's CPU time over its run time; peak is Slurm's sampled MaxRSS,\n"+
-		"or the trace's peak_rss when it is higher. Slurm samples every 30 s by default and misses short spikes.")
+	if r.Site {
+		r.writeUsers(w)
+		fmt.Fprintln(w, "cpus used is the busiest task's CPU time over its run time; peak is Slurm's sampled MaxRSS.\n"+
+			"Slurm samples every 30 s by default and misses short spikes.")
+	} else {
+		fmt.Fprintln(w, "cpus used is the busiest task's CPU time over its run time; peak is Slurm's sampled MaxRSS,\n"+
+			"or the trace's peak_rss when it is higher. Slurm samples every 30 s by default and misses short spikes.")
+	}
+	if r.OnlyCaller != "" {
+		fmt.Fprintf(w, "\nEvery job found is %s's. If others ran Nextflow too, Slurm hides their jobs from you\n"+
+			"(PrivateData in slurm.conf): run this as a Slurm operator or administrator.\n", r.OnlyCaller)
+	}
 
-	var lines []string
+	// One block per user: for a pipeline runner that is the only one; an admin
+	// sends each user theirs.
+	blocks := map[string][]string{}
+	var users []string
 	for _, p := range r.Processes {
-		var settings []string
-		if p.SuggestedCPUs > 0 {
-			settings = append(settings, fmt.Sprintf("cpus = %d", p.SuggestedCPUs))
-		}
-		if s := p.Suggestion; s != nil {
-			if s.Memory != "" {
-				settings = append(settings, fmt.Sprintf("memory = '%s'", s.Memory))
+		if l := p.setting(); l != "" {
+			if _, seen := blocks[p.User]; !seen {
+				users = append(users, p.User)
 			}
-			if s.Time != "" {
-				settings = append(settings, fmt.Sprintf("time = '%s'", s.Time))
-			}
-		}
-		var why []string
-		if p.MemoryFailed > 0 {
-			why = append(why, fmt.Sprintf("%d ran out of memory", p.MemoryFailed))
-		}
-		if p.TimeFailed > 0 {
-			why = append(why, fmt.Sprintf("%d ran out of time", p.TimeFailed))
-		}
-		switch {
-		case len(settings) > 0 && len(why) > 0:
-			lines = append(lines, fmt.Sprintf("    withName: '%s' { %s }  // not lowered: %s", p.Process, strings.Join(settings, "; "), strings.Join(why, ", ")))
-		case len(settings) > 0:
-			lines = append(lines, fmt.Sprintf("    withName: '%s' { %s }", p.Process, strings.Join(settings, "; ")))
+			blocks[p.User] = append(blocks[p.User], l)
 		}
 	}
-	if len(lines) == 0 {
+	if len(users) == 0 {
 		fmt.Fprintf(w, "\nNo request is far above what its tasks used (with at least %d tasks per process).\n", minTasks)
 		return
 	}
 	fmt.Fprintf(w, "\nSmaller requests, sized with headroom from processes with at least %d successful tasks\n"+
 		"(memory 1.5x the peak, time 2x the longest, CPUs 1.25x the busiest). They hold only\n"+
 		"for inputs like those measured: include your largest samples before you adopt them.\n"+
-		"Pipelines that raise requests on retry lose that increase for these settings.\n\nprocess {\n", minTasks)
-	for _, l := range lines {
-		fmt.Fprintln(w, l)
+		"Pipelines that raise requests on retry lose that increase for these settings.\n", minTasks)
+	if r.Site {
+		fmt.Fprintln(w, "Process names come from job names, where Nextflow replaces \":\" with \"_\": each\n"+
+			"selector matches either. Jobs given other names with executor.jobName are not counted.")
 	}
-	fmt.Fprintln(w, "}")
+	slices.Sort(users)
+	for _, u := range users {
+		if u != "" {
+			fmt.Fprintf(w, "\n// for %s\n", u)
+		} else {
+			fmt.Fprintln(w)
+		}
+		fmt.Fprintln(w, "process {")
+		for _, l := range blocks[u] {
+			fmt.Fprintln(w, l)
+		}
+		fmt.Fprintln(w, "}")
+	}
+}
+
+// setting is the process's line of the suggested configuration, "" if none.
+func (p ProcessUsage) setting() string {
+	var settings []string
+	if p.SuggestedCPUs > 0 {
+		settings = append(settings, fmt.Sprintf("cpus = %d", p.SuggestedCPUs))
+	}
+	if s := p.Suggestion; s != nil {
+		if s.Memory != "" {
+			settings = append(settings, fmt.Sprintf("memory = '%s'", s.Memory))
+		}
+		if s.Time != "" {
+			settings = append(settings, fmt.Sprintf("time = '%s'", s.Time))
+		}
+	}
+	if len(settings) == 0 {
+		return ""
+	}
+	var why []string
+	if p.MemoryFailed > 0 {
+		why = append(why, fmt.Sprintf("%d ran out of memory", p.MemoryFailed))
+	}
+	if p.TimeFailed > 0 {
+		why = append(why, fmt.Sprintf("%d ran out of time", p.TimeFailed))
+	}
+	line := fmt.Sprintf("    withName: '%s' { %s }", p.Selector, strings.Join(settings, "; "))
+	if len(why) > 0 {
+		line += "  // not lowered: " + strings.Join(why, ", ")
+	}
+	return line
 }
