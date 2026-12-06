@@ -9,15 +9,19 @@ on:
   workflow_call:
 permissions:
   contents: read
-concurrency:
-  group: e2e-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
   e2e:
+    # Adding another label does not restart the suite.
     if: >-
-      github.event_name != 'pull_request' ||
-      startsWith(github.head_ref, 'release-please--') ||
-      contains(github.event.pull_request.labels.*.name, 'e2e')
+      github.event_name != 'pull_request' || (
+        (github.event.action != 'labeled' || github.event.label.name == 'e2e') &&
+        (startsWith(github.head_ref, 'release-please--') ||
+         contains(github.event.pull_request.labels.*.name, 'e2e')))
+    # On the job, not the workflow: a run whose job is skipped must not cancel one
+    # that is running.
+    concurrency:
+      group: e2e-${{ github.ref }}
+      cancel-in-progress: true
     # A standard hosted runner: 4 vCPUs, 16 GB. Each node container gets 1.5 CPUs and
     # 3 GB, leaving a CPU and 10 GB for Docker, the runner and the Go build.
     runs-on: ubuntu-24.04
