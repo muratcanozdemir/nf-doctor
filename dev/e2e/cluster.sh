@@ -95,7 +95,8 @@ preflight)
   expect "over partition time"    1 'exceeds the partition limit' -- preflight -partition main -time 3:00:00
   expect "garbage input"          1 'Invalid --mem' -- preflight -partition main -mem lots
   expect "QOS limit"              1 'QOSMaxWallDurationPerJobLimit' -- preflight -partition main -qos tiny -time 30
-  expect "partition QOS"          1 'QOSMaxCpuPerJobLimit' -- preflight -partition limited -cpus 2
+  # A node allocates whole cores, so the QOS limit of 2 CPUs is exceeded with 3.
+  expect "partition QOS"          1 'QOSMaxCpuPerJobLimit' -- preflight -partition limited -cpus 3
   expect "unknown account"        1 'scheduler rejects' -- preflight -partition main -account nobody
   expect "known account"          0 'scheduler accepts' -- preflight -partition main -account lab
   expect "every partition"        0 'partition limited' 'partition main' 'partition short' -- preflight

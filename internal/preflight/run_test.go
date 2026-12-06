@@ -132,6 +132,23 @@ func TestRunProbeTimeoutIsIncomplete(t *testing.T) {
 	}
 }
 
+func TestPendingStatus(t *testing.T) {
+	for _, c := range []struct{ squeue, status, text string }{
+		{"PENDING QOSMaxCpuPerJobLimit\n", "FAIL", "will never start it here: QOSMaxCpuPerJobLimit"},
+		{"PENDING InvalidQOS", "FAIL", "InvalidQOS"},
+		{"PENDING Priority", "SKIP", "it was pending: Priority"},
+		{"PENDING PartitionDown", "SKIP", "it was pending: PartitionDown"},
+		{"PENDING QOSMaxJobsPerUserLimit", "SKIP", "QOSMaxJobsPerUserLimit"},
+		{"RUNNING None", "SKIP", "was cancelled"},
+		{"", "SKIP", "was cancelled"},
+	} {
+		status, text := pendingStatus(c.squeue, time.Minute)
+		if status != c.status || !strings.Contains(text, c.text) || !strings.Contains(text, "was cancelled") {
+			t.Errorf("%q: %s %s", c.squeue, status, text)
+		}
+	}
+}
+
 func TestRunWithoutSlurm(t *testing.T) {
 	f := &fakeSlurm{testFn: func([]string) (string, error) {
 		return "", &exec.Error{Name: "sbatch", Err: exec.ErrNotFound}

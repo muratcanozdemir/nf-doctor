@@ -177,10 +177,14 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 		}
 		out, err := run(o.Wait, "sbatch", append(append(probeArgs, script, work, probeCache(o.Cache), runOptions), local...)...)
 		if errors.Is(err, context.DeadlineExceeded) {
-			if out, err := run(30*time.Second, "scancel", "--me", "--name=nfd-probe-"+filepath.Base(dir)); err != nil {
+			name := "--name=nfd-probe-" + filepath.Base(dir)
+			// Why it waited, before it is gone: sbatch --test-only can accept a job
+			// that a limit then keeps pending for ever.
+			state, _ := run(30*time.Second, "squeue", "--me", "--noheader", name, "--format=%T %r")
+			if out, err := run(30*time.Second, "scancel", "--me", name); err != nil {
 				report("WARN", "could not cancel the probe job: "+command.OneLine(out, err))
 			}
-			report("SKIP", fmt.Sprintf("probe did not finish within %s and was cancelled; compute node not checked", o.Wait))
+			report(pendingStatus(state, o.Wait))
 			continue
 		}
 		data, readErr := os.ReadFile(log)
@@ -253,4 +257,19 @@ func withConfigContainers(info pipelineInfo, d dryRun) []string {
 	}
 	slices.Sort(images)
 	return slices.Compact(images)
+}
+
+// pendingStatus says what a probe that did not finish in time was waiting for.
+// A per-job limit or an invalid account or QOS keeps a job pending for ever, so
+// every task asking for as much would wait too; anything else may pass.
+func pendingStatus(squeue string, wait time.Duration) (string, string) {
+	state, reason, _ := strings.Cut(strings.TrimSpace(strings.Split(squeue, "\n")[0]), " ")
+	msg := fmt.Sprintf("probe did not finish within %s and was cancelled; compute node not checked", wait)
+	switch {
+	case state != "PENDING" || reason == "" || reason == "None":
+		return "SKIP", msg
+	case strings.Contains(reason, "PerJob") || strings.HasPrefix(reason, "Invalid"):
+		return "FAIL", fmt.Sprintf("Slurm accepted the probe but will never start it here: %s. %s", reason, msg)
+	}
+	return "SKIP", fmt.Sprintf("%s; it was pending: %s", msg, reason)
 }

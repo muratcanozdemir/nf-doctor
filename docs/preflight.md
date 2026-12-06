@@ -37,6 +37,13 @@ are writable, the image cache is readable and Apptainer or Singularity is presen
 on a node other than the submit host when the partition has one, since a local disk would
 otherwise look shared.
 
+`sbatch --test-only` can accept a job that a limit then keeps pending. For example, a QOS
+allowing 2 CPUs per job and nodes that allocate whole cores of 2 threads hold back a job
+asking for 3 CPUs. If the probe has not finished in `-wait`, `preflight` reads Slurm's
+pending reason before cancelling it. A per-job limit or an invalid account or QOS is a
+`FAIL`, since every task asking for as much would wait too. Anything else, such as a busy
+partition, is a `SKIP` with the reason.
+
 **Pipeline** (with `-pipeline`):
 
 - Known Nextflow bugs that your configuration would trigger.
