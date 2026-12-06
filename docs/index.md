@@ -1,0 +1,30 @@
+---
+title: nf-doctor
+---
+
+# nf-doctor
+
+For people who run Nextflow pipelines on Slurm.
+
+- **`nf-doctor preflight`** checks, before a run, the things that depend on your site:
+  scheduler limits, shared directories and container images.
+- **`nf-doctor explain`** reads `.nextflow.log` after a run and names why tasks failed,
+  using Slurm accounting and the task work directories.
+
+It is one static binary. Its rules are fixed and it sends nothing anywhere.
+
+```console
+$ nf-doctor explain
+
+OOM (job 2)
+  Ran out of memory: Slurm's cgroup limit was reached (requested 50M). Raise the process memory.
+  slurm: OUT_OF_MEMORY 0:125 on nfd-node1
+  .exitcode: 137
+  work dir: /shared/alice/f/work/c9/1de95ed0ace56ec1dc94042e7bb0df
+```
+
+**Status:** early prototype. It has been tested against Nextflow 25.10.0, Slurm 23.11 and
+Apptainer 1.6.0 on a two-node cluster running in containers, not yet on a production site.
+See [limitations](limitations.md).
+
+Start with [installation](install.md).

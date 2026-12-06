@@ -1,0 +1,9 @@
+title: nf-doctor
+description: Checks a Slurm site before a Nextflow run, and explains failures after one.
+theme: jekyll-theme-primer
+plugins:
+  - jekyll-relative-links
+  - jekyll-optional-front-matter
+relative_links:
+  enabled: true
+  collections: false
