@@ -1,0 +1,97 @@
+Dec-05 23:32:56.754 [main] DEBUG nextflow.cli.Launcher - $> nextflow -log oom.log run main.nf --w oom -with-trace oom.trace
+Dec-05 23:32:56.959 [main] DEBUG nextflow.cli.CmdRun - N E X T F L O W  ~  version 25.10.0
+Dec-05 23:32:57.143 [main] DEBUG nextflow.config.ConfigBuilder - Found config local: /shared/alice/f/nextflow.config
+Dec-05 23:32:57.149 [main] DEBUG nextflow.config.ConfigBuilder - Parsing config file: /shared/alice/f/nextflow.config
+Dec-05 23:32:57.237 [main] DEBUG nextflow.config.ConfigBuilder - Applying config profile: `standard`
+Dec-05 23:32:58.334 [main] DEBUG nextflow.plugin.PluginsFacade - Setting up plugin manager > mode=prod; embedded=false; plugins-dir=/home/alice/.nextflow/plugins; core-plugins: nf-amazon@3.4.1,nf-azure@1.20.2,nf-cloudcache@0.5.0,nf-codecommit@0.5.0,nf-console@1.3.0,nf-google@1.23.3,nf-k8s@1.2.2,nf-tower@1.17.1,nf-wave@1.16.1
+Dec-05 23:32:58.359 [main] INFO  o.pf4j.DefaultPluginStatusProvider - Enabled plugins: []
+Dec-05 23:32:58.361 [main] INFO  o.pf4j.DefaultPluginStatusProvider - Disabled plugins: []
+Dec-05 23:32:58.369 [main] INFO  org.pf4j.DefaultPluginManager - PF4J version 3.12.0 in 'deployment' mode
+Dec-05 23:32:58.439 [main] DEBUG nextflow.util.RetryConfig - Missing nextflow session - using default retry config
+Dec-05 23:32:58.860 [main] INFO  org.pf4j.AbstractPluginManager - No plugins
+Dec-05 23:32:58.863 [main] DEBUG nextflow.plugin.PluginsFacade - Plugins default=[]
+Dec-05 23:32:58.864 [main] DEBUG nextflow.plugin.PluginsFacade - Plugins resolved requirement=[]
+Dec-05 23:32:58.884 [main] DEBUG n.secret.LocalSecretsProvider - Secrets store: /home/alice/.nextflow/secrets/store.json
+Dec-05 23:32:58.889 [main] DEBUG nextflow.secret.SecretsLoader - Discovered secrets providers: [nextflow.secret.LocalSecretsProvider@3679d92e] - activable => nextflow.secret.LocalSecretsProvider@3679d92e
+Dec-05 23:32:58.893 [main] DEBUG nextflow.cli.CmdRun - Applied DSL=2 by global default
+Dec-05 23:32:58.909 [main] DEBUG nextflow.cli.CmdRun - Launching `main.nf` [shrivelled_jepsen] DSL2 - revision: a4b07edb37
+Dec-05 23:32:58.983 [main] DEBUG nextflow.Session - Session UUID: b666be2c-674d-4af8-9910-0697b5aa01c6
+Dec-05 23:32:58.983 [main] DEBUG nextflow.Session - Run name: shrivelled_jepsen
+Dec-05 23:32:58.984 [main] DEBUG nextflow.Session - Executor pool size: 18
+Dec-05 23:32:59.025 [main] DEBUG nextflow.file.FilePorter - File porter settings maxRetries=3; maxTransfers=50; pollTimeout=null
+Dec-05 23:32:59.032 [main] DEBUG nextflow.util.ThreadPoolBuilder - Creating thread pool 'FileTransfer' minSize=10; maxSize=54; workQueue=LinkedBlockingQueue[-1]; allowCoreThreadTimeout=false
+Dec-05 23:32:59.085 [main] DEBUG nextflow.cli.CmdRun - 
+  Version: 25.10.0 build 10289
+  Created: 22-10-2025 16:26 UTC 
+  System: Linux 7.0.0-44-generic
+  Runtime: Groovy 4.0.28 on OpenJDK 64-Bit Server VM 21.0.13.1+2-1-24.04.1-Ubuntu
+  Encoding: UTF-8 (UTF-8)
+  Process: 4322@nfd-node1 [172.20.0.2]
+  CPUs: 18 - Mem: 15.1 GB (1 GB) - Swap: 16 GB (12.1 GB)
+Dec-05 23:32:59.173 [main] DEBUG nextflow.Session - Work-dir: /shared/alice/f/work [ext2/ext3]
+Dec-05 23:32:59.175 [main] DEBUG nextflow.Session - Script base path does not exist or is not a directory: /shared/alice/f/bin
+Dec-05 23:32:59.226 [main] DEBUG nextflow.executor.ExecutorFactory - Extension executors providers=[]
+Dec-05 23:32:59.241 [main] DEBUG nextflow.Session - Observer factory (v2): LinObserverFactory
+Dec-05 23:32:59.243 [main] DEBUG nextflow.Session - Observer factory (v2): DefaultObserverFactory
+Dec-05 23:32:59.365 [main] DEBUG nextflow.cache.CacheFactory - Using Nextflow cache factory: nextflow.cache.DefaultCacheFactory
+Dec-05 23:32:59.375 [main] DEBUG nextflow.util.CustomThreadPool - Creating default thread pool > poolSize: 19; maxThreads: 1000
+Dec-05 23:32:59.474 [main] DEBUG nextflow.Session - Session start
+Dec-05 23:32:59.480 [main] DEBUG nextflow.trace.TraceFileObserver - Workflow started -- trace file: oom.trace
+Dec-05 23:32:59.936 [main] DEBUG nextflow.script.ScriptRunner - > Launching execution
+Dec-05 23:33:00.052 [main] DEBUG nextflow.executor.ExecutorFactory - << taskConfig executor: slurm
+Dec-05 23:33:00.053 [main] DEBUG nextflow.executor.ExecutorFactory - >> processorType: 'slurm'
+Dec-05 23:33:00.066 [main] DEBUG nextflow.executor.Executor - [warm up] executor > slurm
+Dec-05 23:33:00.076 [main] DEBUG n.processor.TaskPollingMonitor - Creating task monitor for executor 'slurm' > capacity: 100; pollInterval: 5s; dumpInterval: 5m 
+Dec-05 23:33:00.079 [main] DEBUG n.processor.TaskPollingMonitor - >>> barrier register (monitor: slurm)
+Dec-05 23:33:00.123 [main] DEBUG n.executor.AbstractGridExecutor - Creating executor 'slurm' > queue-stat-interval: 1m
+Dec-05 23:33:00.183 [main] DEBUG nextflow.processor.TaskProcessor - Creating process 'OOM': maxForks=0; fair=false; array=0
+Dec-05 23:33:00.270 [main] DEBUG nextflow.Session - Workflow process names [dsl2]: BIG, BAD, SLOW, OOM
+Dec-05 23:33:00.273 [main] DEBUG nextflow.Session - Igniting dataflow network (1)
+Dec-05 23:33:00.274 [main] DEBUG nextflow.processor.TaskProcessor - Starting process > OOM
+Dec-05 23:33:00.275 [main] DEBUG nextflow.script.ScriptRunner - Parsed script files:
+  Script_de0e4bff85e382e0: /shared/alice/f/main.nf
+Dec-05 23:33:00.275 [main] DEBUG nextflow.script.ScriptRunner - > Awaiting termination 
+Dec-05 23:33:00.275 [main] DEBUG nextflow.Session - Session await
+Dec-05 23:33:00.777 [Task submitter] DEBUG nextflow.executor.GridTaskHandler - [SLURM] submitted process OOM > jobId: 2; workDir: /shared/alice/f/work/c9/1de95ed0ace56ec1dc94042e7bb0df
+Dec-05 23:33:00.778 [Task submitter] INFO  nextflow.Session - [c9/1de95e] Submitted process > OOM
+Dec-05 23:33:15.132 [Task monitor] DEBUG n.processor.TaskPollingMonitor - Task completed > TaskHandler[jobId: 2; id: 1; name: OOM; status: COMPLETED; exit: 137; error: -; workDir: /shared/alice/f/work/c9/1de95ed0ace56ec1dc94042e7bb0df started: 1796513585130; exited: 2026-12-05T23:33:11.191136984Z; ]
+Dec-05 23:33:15.134 [Task monitor] DEBUG nextflow.util.ThreadPoolBuilder - Creating thread pool 'TaskFinalizer' minSize=10; maxSize=54; workQueue=LinkedBlockingQueue[-1]; allowCoreThreadTimeout=false
+Dec-05 23:33:15.154 [TaskFinalizer-1] DEBUG nextflow.trace.TraceRecord - Not a valid trace `realtime` value: '2'
+Dec-05 23:33:15.156 [TaskFinalizer-1] DEBUG nextflow.processor.TaskProcessor - Handling unexpected condition for
+  task: name=OOM; work-dir=/shared/alice/f/work/c9/1de95ed0ace56ec1dc94042e7bb0df
+  error [nextflow.exception.ProcessFailedException]: Process `OOM` terminated with an error exit status (137)
+Dec-05 23:33:15.414 [TaskFinalizer-1] ERROR nextflow.processor.TaskProcessor - Error executing process > 'OOM'
+
+Caused by:
+  Process `OOM` terminated with an error exit status (137)
+
+
+Command executed:
+
+  python3 -c 'a=bytearray(600*1024*1024)'
+
+Command exit status:
+  137
+
+Command output:
+  (empty)
+
+Command error:
+  /var/lib/slurm/slurmd/job00002/slurm_script: line 296:  4416 Killed                  /bin/bash .command.run nxf_trace
+  .command.sh: line 2:  4440 Killed                  python3 -c 'a=bytearray(600*1024*1024)'
+
+Work dir:
+  /shared/alice/f/work/c9/1de95ed0ace56ec1dc94042e7bb0df
+
+Tip: when you have fixed the problem you can continue the execution adding the option `-resume` to the run command line
+Dec-05 23:33:15.424 [TaskFinalizer-1] DEBUG nextflow.trace.TraceRecord - Not a valid trace `realtime` value: '2'
+Dec-05 23:33:15.427 [main] DEBUG nextflow.Session - Session await > all processes finished
+Dec-05 23:33:15.430 [TaskFinalizer-1] DEBUG nextflow.Session - Session aborted -- Cause: Process `OOM` terminated with an error exit status (137)
+Dec-05 23:33:15.461 [TaskFinalizer-1] DEBUG n.trace.WorkflowStatsObserver - Workflow completed > WorkflowStats[succeededCount=0; failedCount=1; ignoredCount=0; cachedCount=0; pendingCount=0; submittedCount=0; runningCount=0; retriesCount=0; abortedCount=0; succeedDuration=0ms; failedDuration=10s; cachedDuration=0ms;loadCpus=0; loadMemory=0; peakRunning=1; peakCpus=1; peakMemory=50 MB; ]
+Dec-05 23:33:15.627 [TaskFinalizer-1] DEBUG nextflow.trace.TraceFileObserver - Workflow completed -- saving trace file
+Dec-05 23:33:15.637 [main] DEBUG nextflow.Session - Session await > all barriers passed
+Dec-05 23:33:15.637 [Task monitor] DEBUG n.processor.TaskPollingMonitor - <<< barrier arrives (monitor: slurm) - terminating tasks monitor poll loop
+Dec-05 23:33:15.640 [main] DEBUG n.trace.WorkflowStatsObserver - Workflow completed > WorkflowStats[succeededCount=0; failedCount=1; ignoredCount=0; cachedCount=0; pendingCount=0; submittedCount=0; runningCount=0; retriesCount=0; abortedCount=0; succeedDuration=0ms; failedDuration=10s; cachedDuration=0ms;loadCpus=0; loadMemory=0; peakRunning=1; peakCpus=1; peakMemory=50 MB; ]
+Dec-05 23:33:15.640 [main] DEBUG nextflow.trace.TraceFileObserver - Workflow completed -- saving trace file
+Dec-05 23:33:15.646 [main] DEBUG nextflow.cache.CacheDB - Closing CacheDB done
+Dec-05 23:33:15.661 [main] DEBUG nextflow.script.ScriptRunner - > Execution complete -- Goodbye

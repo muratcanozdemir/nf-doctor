@@ -1,0 +1,25 @@
+version: "2"
+linters:
+  default: standard
+  enable:
+    - errorlint
+    - gocritic
+    - misspell
+    - modernize
+    - revive
+    - unconvert
+  settings:
+    errcheck:
+      exclude-functions:
+        # Report writes to the terminal; there is nothing useful to do if one fails.
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/muratcanozdemir/nf-doctor

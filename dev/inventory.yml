@@ -1,0 +1,15 @@
+all:
+  vars:
+    ansible_host: 127.0.0.1
+    ansible_user: ansible
+    ansible_python_interpreter: /usr/bin/python3
+    ansible_ssh_private_key_file: "{{ playbook_dir }}/../.work/id_ed25519"
+    ansible_ssh_common_args: "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
+  children:
+    slurm_controller:
+      hosts:
+        nfd-node1: {ansible_port: 2211}
+    slurm_compute:
+      hosts:
+        nfd-node1: {ansible_port: 2211}
+        nfd-node2: {ansible_port: 2212}

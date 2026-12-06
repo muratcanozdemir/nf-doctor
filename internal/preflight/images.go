@@ -1,0 +1,170 @@
+package preflight
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/muratcanozdemir/nf-doctor/internal/command"
+)
+
+// pipelineInfo is what Nextflow says about a pipeline in the launch directory.
+type pipelineInfo struct {
+	images []string
+	config map[string]string // flattened configuration
+}
+
+func inspectPipeline(pipeline, profile string, run command.Runner) (pipelineInfo, error) {
+	inspect := []string{"inspect", pipeline, "-format", "json"}
+	config := []string{"config", pipeline, "-flat"}
+	if profile != "" {
+		inspect = append(inspect, "-profile", profile)
+		config = append(config, "-profile", profile)
+	}
+	var info pipelineInfo
+	// Configuration first: it is still worth reporting on if inspect fails.
+	out, err := run(2*time.Minute, "nextflow", config...)
+	if err != nil {
+		return info, fmt.Errorf("nextflow config: %w: %s", err, out)
+	}
+	info.config = parseConfig(out)
+	out, err = run(5*time.Minute, "nextflow", inspect...)
+	if err != nil {
+		return info, fmt.Errorf("nextflow inspect: %w: %s", err, out)
+	}
+	info.images, err = parseInspect(out)
+	return info, err
+}
+
+// parseConfig reads the output of `nextflow config -flat`.
+func parseConfig(out string) map[string]string {
+	config := map[string]string{}
+	for line := range strings.SplitSeq(out, "\n") {
+		if key, value, found := strings.Cut(line, " = "); found {
+			config[key] = strings.Trim(strings.TrimSpace(value), "'")
+		}
+	}
+	return config
+}
+
+// setting returns an apptainer option, or its singularity equivalent.
+func (p pipelineInfo) setting(name string) string {
+	if v := p.config["apptainer."+name]; v != "" {
+		return v
+	}
+	return p.config["singularity."+name]
+}
+
+var nextflowVersion = regexp.MustCompile(`version (\d+\.\d+\.\d+)`)
+
+// knownBugs reports Nextflow defects that this configuration would trigger.
+func knownBugs(config map[string]string, run command.Runner, report func(string, string)) {
+	// https://github.com/nextflow-io/nextflow/issues/6517, fixed in 25.10.1
+	if config["apptainer.enabled"] != "true" || config["apptainer.pullTimeout"] != "" {
+		return
+	}
+	out, err := run(time.Minute, "nextflow", "-version")
+	m := nextflowVersion.FindStringSubmatch(out)
+	switch {
+	case err != nil || m == nil:
+		report("WARN", "could not read the Nextflow version, so known bugs are not checked")
+	case m[1] == "25.10.0":
+		report("FAIL", "Nextflow 25.10.0 crashes when pulling an image unless apptainer.pullTimeout is set "+
+			"(nextflow-io/nextflow#6517). Upgrade to 25.10.1 or later, or set apptainer.pullTimeout = '20 min'.")
+	}
+}
+
+func parseInspect(out string) ([]string, error) {
+	// Nextflow may print notices around the JSON.
+	start := strings.Index(out, "{")
+	var doc struct {
+		Processes []struct{ Name, Container string }
+	}
+	if start < 0 {
+		return nil, fmt.Errorf("nextflow inspect printed no JSON: %s", out)
+	}
+	if err := json.NewDecoder(strings.NewReader(out[start:])).Decode(&doc); err != nil {
+		return nil, fmt.Errorf("reading nextflow inspect output: %w", err)
+	}
+	var images []string
+	for _, p := range doc.Processes {
+		if p.Container != "" {
+			images = append(images, p.Container)
+		}
+	}
+	slices.Sort(images)
+	return slices.Compact(images), nil
+}
+
+// cacheName is the file name Nextflow gives an image in its cache directory.
+func cacheName(image string) string {
+	if _, rest, found := strings.Cut(image, "://"); found {
+		image = rest
+	}
+	name := strings.NewReplacer(":", "-", "/", "-").Replace(image)
+	if !strings.HasSuffix(name, ".img") && !strings.HasSuffix(name, ".sif") {
+		name += ".img"
+	}
+	return name
+}
+
+// checkImages does what Nextflow does before submitting tasks: find each image
+// in the cache, or pull it on this host. It returns the usable image files
+// so the probe can run them on a compute node.
+func checkImages(images []string, cache, dir string, timeout time.Duration, run command.Runner, report func(string, string)) (files []string) {
+	tool := "apptainer"
+	if _, err := run(30*time.Second, tool, "--version"); err != nil {
+		tool = "singularity"
+		if _, err := run(30*time.Second, tool, "--version"); err != nil {
+			report("FAIL", "neither apptainer nor singularity works on this host, so images cannot be pulled")
+			return nil
+		}
+	}
+	for _, image := range images {
+		if filepath.IsAbs(image) {
+			if _, err := os.Stat(image); err != nil {
+				report("FAIL", "local image is missing: "+image)
+			} else {
+				report("OK", "local image exists: "+image)
+				files = append(files, image)
+			}
+			continue
+		}
+		if cache != "" {
+			cached := filepath.Join(cache, cacheName(image))
+			if _, err := os.Stat(cached); err == nil {
+				report("OK", "already cached: "+image)
+				files = append(files, cached)
+				continue
+			}
+		}
+		source := image
+		if !strings.Contains(source, "://") {
+			source = "docker://" + source
+		}
+		file := filepath.Join(dir, cacheName(image))
+		out, err := run(timeout, tool, "pull", "--disable-cache", file, source)
+		if err != nil {
+			report("FAIL", "cannot pull "+image+": "+pullError(out, err))
+			continue
+		}
+		report("OK", "pulled "+image)
+		files = append(files, file)
+	}
+	return files
+}
+
+// pullError picks the line that says why out of apptainer's output.
+func pullError(out string, err error) string {
+	for line := range strings.SplitSeq(out, "\n") {
+		if strings.Contains(line, "FATAL:") {
+			return strings.Join(strings.Fields(line), " ")
+		}
+	}
+	return command.OneLine(out, err)
+}
