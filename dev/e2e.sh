@@ -2,7 +2,7 @@
 # Every failure mode on a real cluster. Run after dev/up.sh and dev/extras.sh.
 # Single quotes are expanded on the cluster; functions are passed to expect.
 # shellcheck disable=SC2016
-# Takes about 15 to 20 minutes; the node failure test waits for Slurm to give up on a node.
+# The node failure test waits for Slurm to give up on a node.
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(dirname "$HERE")
@@ -37,6 +37,9 @@ for f in main.nf images.nf requests.nf cluster.sh; do
 done
 
 echo "==> explain: task failures"; phase tasks
+# An admin sees every user's jobs.
+if root nf-doctor usage -site -since now-1days | grep -qE '^alice +MANY'; then echo "ok    usage: site, as root"
+else echo "FAIL  usage: site, as root"; root nf-doctor usage -site -since now-1days; fails=1; fi
 echo "==> explain: node failure"
 phase nodefail-start
 docker pause nfd-node2 >/dev/null

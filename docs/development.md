@@ -13,12 +13,52 @@ Commits follow [Conventional Commits](https://www.conventionalcommits.org/);
 release-please derives versions and the changelog from them. Squash-merge feature pull
 requests so each change is listed once.
 
+A squash merge makes one commit, so by default a pull request is one line in the
+changelog, its title. To list each change of a larger pull request, end its description
+with an override section, one conventional commit per change; release-please reads it,
+instead of the commit message, when it next runs, so it can be edited after the merge too
+(until the release is made):
+
+```
+BEGIN_COMMIT_OVERRIDE
+feat: usage -site reads every user's jobs from accounting, for admins
+fix: explain counts a job pending under squeue that sacct does not know
+END_COMMIT_OVERRIDE
+```
+
+## Releases
+
+Merging the release pull request runs the `release` workflow:
+
+1. release-please tags the release and writes its notes.
+2. The end-to-end suite runs on the tagged commit.
+3. GoReleaser builds and publishes the archives and `checksums.txt`; Python wheels of the
+   same binaries are built with `packaging/wheel/build.py` and attached; and a build
+   provenance attestation is signed for each file (`actions/attest`).
+4. The wheels attached to the release are published to PyPI, when enabled (below).
+5. On x86_64 and aarch64 runners, the published archive and wheel, and the PyPI package,
+   are downloaded, verified with `gh attestation verify`, installed and run.
+
+### Enabling PyPI
+
+Publishing uses PyPI's trusted publishing: PyPI accepts a token GitHub issues to this
+workflow, and no password or API token is stored. Once:
+
+1. On PyPI, at <https://pypi.org/manage/account/publishing/>, add a pending publisher: project
+   `nf-doctor`, owner `muratcanozdemir`, repository `nf-doctor`, workflow `release.yml`,
+   environment `pypi`.
+2. On GitHub, create the environment `pypi` (*Settings → Environments*), and set the
+   repository variable `PYPI_PUBLISH` to `true` (*Settings → Secrets and variables →
+   Actions → Variables*).
+
+Until the variable is set, the PyPI job is skipped and the rest of the release runs.
+
 ## End-to-end tests
 
 ```sh
 dev/up.sh        # two privileged containers running Slurm
 dev/extras.sh    # slurmdbd, Java, Nextflow, Apptainer
-dev/e2e.sh       # every failure mode, about 15 minutes
+dev/e2e.sh       # every failure mode
 dev/down.sh
 ```
 
@@ -38,7 +78,7 @@ take it from `sinfo`.
 ### In CI
 
 The `e2e` workflow runs the suite on a standard GitHub-hosted runner (4 vCPUs, 16 GB),
-with nodes of 1.5 CPUs and 3 GB, in about 30 minutes. It runs on the release PR, on any
+with nodes of 1.5 CPUs and 3 GB. It runs on the release PR, on any
 PR labelled `e2e`, and from the release workflow, where GoReleaser waits for it before
 publishing binaries. It checks out mlops-demo at a fixed commit; update that commit in
 `.github/workflows/e2e.yml` when the roles change.

@@ -21,7 +21,9 @@ const usage = `usage:
                       [-account A] [-qos Q]
                       [-pipeline PATH [-revision R] [-profile NAME] [-params-file FILE]]
   nf-doctor explain [-json] [-bundle FILE.tar.gz] [LOG]   (default .nextflow.log)
-  nf-doctor usage [-json] [-min-tasks N] [LOG...]         what successful runs used against their requests
+  nf-doctor usage [-json] [-min-tasks N] [LOG...]         what your runs used against their requests
+  nf-doctor usage -site [-since now-7days] [-until now] [-user u1,u2] [-account a1,a2] [-json] [-min-tasks N]
+                                                          the same for every user's Nextflow jobs, for admins
   nf-doctor version`
 
 func main() {
@@ -92,11 +94,23 @@ func cli(args []string, stdout, stderr io.Writer) int {
 		var o explain.UsageOptions
 		fs.BoolVar(&o.JSON, "json", false, "write the summary as JSON")
 		fs.IntVar(&o.MinTasks, "min-tasks", 3, "suggest settings only for processes with at least this many successful tasks")
+		fs.BoolVar(&o.Site, "site", false, "read every user's Nextflow jobs from Slurm's accounting instead of logs (for admins)")
+		fs.StringVar(&o.Since, "since", explain.DefaultSince, "with -site: start of the period, as sacct -S takes it")
+		fs.StringVar(&o.Until, "until", "now", "with -site: end of the period, as sacct -E takes it")
+		fs.StringVar(&o.Users, "user", "", "with -site: only these users, comma-separated")
+		fs.StringVar(&o.Accounts, "account", "", "with -site: only these Slurm accounts, comma-separated")
 		logs, perr := parse(fs, args[1:])
 		if perr != nil {
 			return 2
 		}
-		if len(logs) == 0 {
+		switch {
+		case o.Site && len(logs) > 0:
+			fmt.Fprintf(stderr, "nf-doctor: usage -site reads Slurm's accounting and takes no logs, got %q\n", logs)
+			return 2
+		case !o.Site && (o.Users != "" || o.Accounts != "" || o.Since != explain.DefaultSince || o.Until != "now"):
+			fmt.Fprintln(stderr, "nf-doctor: -since, -until, -user and -account go with -site")
+			return 2
+		case !o.Site && len(logs) == 0:
 			logs = []string{".nextflow.log"}
 		}
 		o.Logs = logs

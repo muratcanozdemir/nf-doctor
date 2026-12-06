@@ -9,7 +9,7 @@ Early prototype, not yet used on a production site.
 go install github.com/muratcanozdemir/nf-doctor/cmd/nf-doctor@latest
 nf-doctor preflight -work /shared/me/work -pipeline main.nf
 nf-doctor explain
-nf-doctor usage .nextflow.log*
+nf-doctor usage .nextflow.log*       # what your runs used; admins: usage -site
 ```
 
 Exit status: 0 nothing wrong, 1 problems found, 2 could not check.

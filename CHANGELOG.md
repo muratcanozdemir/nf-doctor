@@ -5,7 +5,19 @@
 
 ### Features
 
-* explain stuck jobs, JSON and support bundles; usage; resource limit and input checks ([#5](https://github.com/muratcanozdemir/nf-doctor/issues/5)) ([39b6caa](https://github.com/muratcanozdemir/nf-doctor/commit/39b6caad704817ec3b1cbd28ed60a53dc364bd49))
+All in [#5](https://github.com/muratcanozdemir/nf-doctor/issues/5) ([39b6caa](https://github.com/muratcanozdemir/nf-doctor/commit/39b6caad704817ec3b1cbd28ed60a53dc364bd49)):
+
+* **explain:** for a run that is waiting, say why each job is pending (Slurm's reason, from `squeue`), and which will never start, such as a job over the partition's time limit
+* **explain:** `-json` writes the report as JSON
+* **explain:** `-bundle FILE.tar.gz` writes a support bundle for the cluster admins: the report, the end of the log, configuration, accounting, cluster state and the failed tasks' files, with secrets redacted
+* **usage:** new command: what the successful tasks of one or more runs asked Slurm for against what they used, per process, with smaller requests where they are safe
+* **preflight:** compare `process.resourceLimits` with the largest node and the longest time limit of the partitions in use
+* **preflight:** warn when a test profile is active
+* **preflight:** check that the dry run's local input files are readable from a compute node
+* **preflight:** the dry run links inputs instead of copying them, whatever the pipeline's `stageInMode`
+* **examples:** `examples/site/on-error.config` runs `explain` from `workflow.onError`
+* **packaging:** Python wheels for Linux x86_64 and aarch64 on each release, for `pip` and `uv`
+* **packaging:** a Bioconda recipe in `packaging/bioconda`, built in CI
 
 ## 0.1.0 (2026-12-06)
 

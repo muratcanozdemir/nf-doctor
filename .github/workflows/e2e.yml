@@ -1,6 +1,6 @@
 # The full end-to-end suite (dev/e2e.sh) on a two-node Slurm cluster in containers.
 # It runs on the release PR, on any PR labelled "e2e", by hand, and from the release
-# workflow before binaries are published. About 30 minutes.
+# workflow before binaries are published. About 15 minutes.
 name: e2e
 on:
   pull_request:
