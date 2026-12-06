@@ -108,7 +108,7 @@ func measure(o UsageOptions, run command.Runner) (*UsageReport, error) {
 			req, memOK := requestMB(a.job)
 			limit, limitOK := slurm.Seconds(a.limit)
 			ran, ranOK := slurm.Seconds(a.elapsed)
-			if !memOK || !limitOK || !ranOK || a.cpus == 0 || ran == 0 {
+			if !memOK || !limitOK || !ranOK || a.cpus == 0 {
 				r.Skipped++
 				continue
 			}
@@ -116,8 +116,13 @@ func measure(o UsageOptions, run command.Runner) (*UsageReport, error) {
 			if a.task.workDir != "" {
 				peak = max(peak, tracePeakMB(filepath.Join(a.task.workDir, ".command.trace")))
 			}
+			// sacct rounds to whole seconds: a task that took less ran 0 s and used
+			// no measurable CPU time, and reserved nothing for long.
 			hours := float64(ran) / 3600
-			used := float64(a.cpuSeconds) / float64(ran)
+			used := 0.0
+			if ran > 0 {
+				used = float64(a.cpuSeconds) / float64(ran)
+			}
 			p.Tasks++
 			p.CPUs = max(p.CPUs, a.cpus)
 			p.CPUsUsed = max(p.CPUsUsed, used)

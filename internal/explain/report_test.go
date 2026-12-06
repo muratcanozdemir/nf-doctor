@@ -314,6 +314,8 @@ func TestUsage(t *testing.T) {
 	row(f, "6", "OUT_OF_MEMORY", "0:125", "4G", "01:00:00", "00:05:00", "4G", "1", "00:05:00")
 	row(f, "7", "COMPLETED", "0:0", "4G", "01:00:00", "00:05:00", "1G", "1", "00:05:00")
 	row(f, "8", "COMPLETED", "0:0", "4Gc", "01:00:00", "Unknown", "1G", "1", "00:05:00") // no elapsed: skipped
+	f.submit("NF:QUICK (a)", "9", f.dir("9", "0"))
+	row(f, "9", "COMPLETED", "0:0", "1G", "01:00:00", "00:00:00", "", "1", "00:00:00") // under a second: measured
 	var out strings.Builder
 	if err := Usage(UsageOptions{Logs: []string{f.logPath()}, MinTasks: 2}, f.runner(nil, nil), &out); err != nil {
 		t.Fatal(err)
@@ -323,6 +325,7 @@ func TestUsage(t *testing.T) {
 		"withName: 'NF:SORT' { cpus = 2; memory = '3 GB'; time = '1h' }",
 		"withName: 'NF:FIT' { time = '10m' }  // not lowered: 1 ran out of memory",
 		"1 jobs without a complete accounting record left out",
+		"NF:QUICK  1      1     0.0",
 		"Reserved and not used: ",
 	} {
 		if !strings.Contains(text, want) {
