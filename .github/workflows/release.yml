@@ -44,3 +44,15 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # Python wheels of the same binaries, for pip and uv.
+      - name: Wheels
+        run: |
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          for arch in amd64 arm64; do
+            python3 -I packaging/wheel/build.py --binary "$(echo dist/nf-doctor_linux_${arch}_*/nf-doctor)" \
+              --arch "$arch" --version "${TAG#v}" --out dist/wheels
+          done
+          gh release upload "$TAG" dist/wheels/*.whl
+        env:
+          TAG: ${{ needs.release-please.outputs.tag }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

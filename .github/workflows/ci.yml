@@ -27,6 +27,17 @@ jobs:
         with:
           version: v2.20.4
           args: release --snapshot --clean
+      - name: Wheels from the snapshot build
+        run: |
+          for arch in amd64 arm64; do
+            python3 -I packaging/wheel/build.py --binary "$(echo dist/nf-doctor_linux_${arch}_*/nf-doctor)" \
+              --arch "$arch" --version 0.0.0.dev0 --out dist/wheels
+          done
+          python3 -m venv .work/venv
+          .work/venv/bin/pip install --no-index dist/wheels/*x86_64*.whl
+          .work/venv/bin/nf-doctor version
+          .work/venv/bin/pip uninstall -y nf-doctor
+          test ! -e .work/venv/bin/nf-doctor
   bioconda:
     runs-on: ubuntu-latest
     steps:
