@@ -7,9 +7,12 @@ title: nf-doctor
 For people who run Nextflow pipelines on Slurm.
 
 - **`nf-doctor preflight`** checks, before a run, the things that depend on your site:
-  scheduler limits, shared directories and container images.
-- **`nf-doctor explain`** reads `.nextflow.log` after a run and names why tasks failed,
-  using Slurm accounting and the task work directories.
+  whether Slurm accepts what each process will ask for, retries included, shared
+  directories, and container images.
+- **`nf-doctor explain`** reads `.nextflow.log` after a run and names why it failed: the
+  task that stopped it, apart from the tasks cancelled as a result, with the memory and
+  time used and the configuration to change. It uses Slurm accounting and the task work
+  directories.
 
 It is one static binary. Its rules are fixed and it sends nothing anywhere.
 

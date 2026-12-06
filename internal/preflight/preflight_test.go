@@ -6,14 +6,6 @@ import (
 	"time"
 )
 
-func TestSlurmSeconds(t *testing.T) {
-	for in, want := range map[string]int{"90": 5400, "1:30": 90, "1:00:00": 3600, "2-00:00:00": 172800, "1-2": 93600} {
-		if got, ok := slurmSeconds(in); !ok || got != want {
-			t.Errorf("%s: got %d %v", in, got, ok)
-		}
-	}
-}
-
 func TestCacheName(t *testing.T) {
 	// Names observed from Nextflow 25.10.0.
 	for image, want := range map[string]string{
@@ -27,7 +19,7 @@ func TestCacheName(t *testing.T) {
 }
 
 func TestParseInspect(t *testing.T) {
-	got, err := parseInspect("notice\n" + `{"processes":[{"name":"A","container":"b"},{"name":"B","container":"a"},{"name":"C","container":"b"}]}`)
+	got, _, err := parseInspect("notice\n" + `{"processes":[{"name":"A","container":"b"},{"name":"B","container":"a"},{"name":"C","container":"b"}]}`)
 	if err != nil || strings.Join(got, ",") != "a,b" {
 		t.Errorf("got %v %v", got, err)
 	}

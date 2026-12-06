@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/muratcanozdemir/nf-doctor/internal/command"
+	"github.com/muratcanozdemir/nf-doctor/internal/slurm"
 )
 
 // DefaultWait is how long to wait for each probe job unless told otherwise.
@@ -27,10 +28,11 @@ var ErrIncomplete = errors.New("some checks could not run")
 // Options are the inputs of a preflight check.
 type Options struct {
 	Work, Partitions, Mem, Time, Cache string
-	Pipeline, Profile                  string
-	Account, QOS                       string
+	Pipeline, Profile, Revision        string
+	Account, QOS, ParamsFile           string
 	CPUs                               int
-	Wait, PullTimeout                  time.Duration
+	Wait, PullTimeout, DryRunTimeout   time.Duration
+	Attempts                           int // attempts per task to check in the dry run
 }
 
 //go:embed probe.sh
@@ -44,19 +46,6 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 	work, err := filepath.Abs(o.Work)
 	if err != nil {
 		return false, err
-	}
-	partitions := strings.FieldsFunc(o.Partitions, func(r rune) bool { return r == ',' || r == ' ' })
-	if o.Partitions == "" {
-		out, err := run(30*time.Second, "sinfo", "--noheader", "--format=%R")
-		if err != nil {
-			return false, fmt.Errorf("sinfo: %w: %s", err, out)
-		}
-		partitions = strings.Fields(out)
-		slices.Sort(partitions)
-		partitions = slices.Compact(partitions)
-	}
-	if len(partitions) == 0 {
-		return false, errors.New("no partitions found")
 	}
 	// The probe script and its output live in the work directory: if compute
 	// nodes cannot see it, no output comes back, which is itself the finding.
@@ -99,10 +88,10 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 		}
 		fmt.Fprintf(w, "  %-4s  %s\n", status, msg)
 	}
-	var local []string
+	var local, used []string
 	var runOptions string
 	if o.Pipeline != "" {
-		info, err := inspectPipeline(o.Pipeline, o.Profile, run)
+		info, err := inspectPipeline(o, dir, run)
 		if info.config != nil {
 			fmt.Fprintln(w, "nextflow")
 			knownBugs(info.config, run, report)
@@ -114,13 +103,34 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 		if o.Cache, err = cacheDir(o.Cache, info, work); err != nil {
 			return false, err
 		}
-		images := info.images
+		fmt.Fprintln(w, "process requests (from a dry run with stubs; nothing is submitted)")
+		d, err := runDryRun(o, dir, run)
+		if err != nil {
+			return false, err
+		}
+		used = checkRequests(d, info.config, as, run, report)
+		images := withConfigContainers(info, d)
 		fmt.Fprintf(w, "images (pulled on %s, as Nextflow does)\n", host)
 		if len(images) == 0 {
-			report("INFO", "nextflow inspect lists no containers")
+			report("INFO", "the pipeline uses no containers")
 		} else {
 			local = checkImages(images, o.Cache, dir, o.PullTimeout, run, report)
 		}
+	}
+	partitions := strings.FieldsFunc(o.Partitions, func(r rune) bool { return r == ',' || r == ' ' })
+	if o.Partitions == "" && len(used) > 0 {
+		partitions = used
+	} else if o.Partitions == "" {
+		out, err := run(30*time.Second, "sinfo", "--noheader", "--format=%R")
+		if err != nil {
+			return false, fmt.Errorf("sinfo: %w: %s", err, out)
+		}
+		partitions = strings.Fields(out)
+		slices.Sort(partitions)
+		partitions = slices.Compact(partitions)
+	}
+	if len(partitions) == 0 {
+		return false, errors.New("no partitions found")
 	}
 	for _, p := range partitions {
 		fmt.Fprintf(w, "partition %s\n", p)
@@ -167,10 +177,14 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 		}
 		out, err := run(o.Wait, "sbatch", append(append(probeArgs, script, work, probeCache(o.Cache), runOptions), local...)...)
 		if errors.Is(err, context.DeadlineExceeded) {
-			if out, err := run(30*time.Second, "scancel", "--me", "--name=nfd-probe-"+filepath.Base(dir)); err != nil {
+			name := "--name=nfd-probe-" + filepath.Base(dir)
+			// Why it waited, before it is gone: sbatch --test-only can accept a job
+			// that a limit then keeps pending for ever.
+			state, _ := run(30*time.Second, "squeue", "--me", "--noheader", name, "--format=%T %r")
+			if out, err := run(30*time.Second, "scancel", "--me", name); err != nil {
 				report("WARN", "could not cancel the probe job: "+command.OneLine(out, err))
 			}
-			report("SKIP", fmt.Sprintf("probe did not finish within %s and was cancelled; compute node not checked", o.Wait))
+			report(pendingStatus(state, o.Wait))
 			continue
 		}
 		data, readErr := os.ReadFile(log)
@@ -200,58 +214,25 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 	return ok, nil
 }
 
-func checkTime(partition, request string, run command.Runner, report func(string, string)) {
+// checkTime reports a request over the partition time limit; it returns false then.
+func checkTime(partition, request string, run command.Runner, report func(string, string)) bool {
 	limit, err := run(30*time.Second, "sinfo", "--noheader", "--partition="+partition, "--format=%l")
 	if err != nil {
 		report("WARN", "could not read the partition time limit")
-		return
+		return true
 	}
 	limit = strings.TrimSpace(strings.Split(limit, "\n")[0])
-	longest, longestOK := slurmSeconds(limit)
-	want, wantOK := slurmSeconds(request)
+	longest, longestOK := slurm.Seconds(limit)
+	want, wantOK := slurm.Seconds(request)
 	switch {
 	case limit == "infinite":
 	case !longestOK || !wantOK:
 		report("WARN", fmt.Sprintf("could not compare time %q with the partition limit %q", request, limit))
 	case want > longest:
 		report("FAIL", fmt.Sprintf("time %s exceeds the partition limit %s", request, limit))
+		return false
 	}
-}
-
-// slurmSeconds parses Slurm's time syntax: M, M:S, H:M:S, D-H, D-H:M, D-H:M:S.
-func slurmSeconds(s string) (int, bool) {
-	days, rest, hasDays := strings.Cut(s, "-")
-	if !hasDays {
-		days, rest = "0", s
-	}
-	d, err := strconv.Atoi(days)
-	if err != nil {
-		return 0, false
-	}
-	var n []int
-	for part := range strings.SplitSeq(rest, ":") {
-		v, err := strconv.Atoi(part)
-		if err != nil {
-			return 0, false
-		}
-		n = append(n, v)
-	}
-	if len(n) > 3 {
-		return 0, false
-	}
-	var h, m, sec int
-	switch {
-	case hasDays:
-		n = append(n, 0, 0)
-		h, m, sec = n[0], n[1], n[2]
-	case len(n) == 1:
-		m = n[0]
-	case len(n) == 2:
-		m, sec = n[0], n[1]
-	default:
-		h, m, sec = n[0], n[1], n[2]
-	}
-	return ((d*24+h)*60+m)*60 + sec, true
+	return true
 }
 
 // probeCache is the cache the compute node should be able to read. A directory
@@ -261,4 +242,34 @@ func probeCache(dir string) string {
 		return ""
 	}
 	return dir
+}
+
+// withConfigContainers adds the containers that only the configuration sets.
+// nextflow inspect does not see those; the dry run does, but with container
+// engines off, so for processes inspect found it is the better source: nf-core
+// modules choose their image by container engine.
+func withConfigContainers(info pipelineInfo, d dryRun) []string {
+	images := slices.Clone(info.images)
+	for process, image := range d.containers {
+		if !info.inspected[simpleName(process)] {
+			images = append(images, image)
+		}
+	}
+	slices.Sort(images)
+	return slices.Compact(images)
+}
+
+// pendingStatus says what a probe that did not finish in time was waiting for.
+// A per-job limit or an invalid account or QOS keeps a job pending for ever, so
+// every task asking for as much would wait too; anything else may pass.
+func pendingStatus(squeue string, wait time.Duration) (string, string) {
+	state, reason, _ := strings.Cut(strings.TrimSpace(strings.Split(squeue, "\n")[0]), " ")
+	msg := fmt.Sprintf("probe did not finish within %s and was cancelled; compute node not checked", wait)
+	switch {
+	case state != "PENDING" || reason == "" || reason == "None":
+		return "SKIP", msg
+	case strings.Contains(reason, "PerJob") || strings.HasPrefix(reason, "Invalid"):
+		return "FAIL", fmt.Sprintf("Slurm accepted the probe but will never start it here: %s. %s", reason, msg)
+	}
+	return "SKIP", fmt.Sprintf("%s; it was pending: %s", msg, reason)
 }

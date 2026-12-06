@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -62,12 +63,12 @@ func TestCheckImagesWithoutAContainerTool(t *testing.T) {
 }
 
 func TestRunWithPipeline(t *testing.T) {
-	f := &fakeSlurm{probe: "OK|fine\n"}
+	f := &fakeSlurm{probe: "OK|fine\n", trace: traceHeader}
 	run := func(timeout time.Duration, name string, args ...string) (string, error) {
 		switch {
-		case name == "nextflow" && args[0] == "config":
+		case name == "env" && slices.Contains(args, "config"):
 			return "apptainer.enabled = true\napptainer.pullTimeout = '5 min'\napptainer.runOptions = '-B /a:/b'", nil
-		case name == "nextflow" && args[0] == "inspect":
+		case name == "env" && slices.Contains(args, "inspect"):
 			return `{"processes":[{"name":"A","container":"ubuntu:24.04"}]}`, nil
 		case name == "apptainer":
 			return "", nil
@@ -88,18 +89,56 @@ func TestInspectFailures(t *testing.T) {
 	boom := errors.New("exit status 1")
 	for _, failing := range []string{"config", "inspect"} {
 		run := func(_ time.Duration, _ string, args ...string) (string, error) {
-			if args[0] == failing {
+			if slices.Contains(args, failing) {
 				return "ERROR ~ boom", boom
 			}
 			return "", nil
 		}
-		if _, err := inspectPipeline("main.nf", "", run); !errors.Is(err, boom) {
+		if _, err := inspectPipeline(Options{Pipeline: "main.nf"}, t.TempDir(), run); !errors.Is(err, boom) {
 			t.Errorf("%s: %v", failing, err)
 		}
 	}
 	for _, out := range []string{"no json", "{broken"} {
-		if _, err := parseInspect(out); err == nil {
+		if _, _, err := parseInspect(out); err == nil {
 			t.Errorf("%q accepted", out)
 		}
+	}
+}
+
+func TestParseInspectNames(t *testing.T) {
+	images, found, err := parseInspect(`notice {"processes":[{"name":"NFCORE_X:FASTQC","container":"q/f:1"},{"name":"B","container":""}]}`)
+	if err != nil || !slices.Equal(images, []string{"q/f:1"}) || !found["FASTQC"] || found["B"] {
+		t.Errorf("%v %v %v", images, found, err)
+	}
+}
+
+// inspect starts a session: its reports and work directory must not land in the launch directory.
+func TestInspectStaysInScratch(t *testing.T) {
+	var calls []string
+	run := func(_ time.Duration, name string, args ...string) (string, error) {
+		calls = append(calls, name+" "+strings.Join(args, " "))
+		if slices.Contains(args, "inspect") {
+			return `{"processes":[]}`, nil
+		}
+		return "", nil
+	}
+	scratch := t.TempDir()
+	o := Options{Pipeline: "nf-core/demo", Revision: "1.0.2", Profile: "test", ParamsFile: "p.yml"}
+	if _, err := inspectPipeline(o, scratch, run); err != nil {
+		t.Fatal(err)
+	}
+	config, inspect := calls[0], calls[1]
+	for _, want := range []string{"NXF_CACHE_DIR=" + scratch, "NXF_WORK=" + scratch, "-profile test"} {
+		if !strings.Contains(config, want) || !strings.Contains(inspect, want) {
+			t.Errorf("missing %q in\n%s\n%s", want, config, inspect)
+		}
+	}
+	for _, want := range []string{"-r 1.0.2", "-params-file p.yml", "--outdir " + scratch} {
+		if !strings.Contains(inspect, want) {
+			t.Errorf("missing %q in %s", want, inspect)
+		}
+	}
+	if strings.Contains(config, "-r ") { // nextflow config has no -r
+		t.Error(config)
 	}
 }

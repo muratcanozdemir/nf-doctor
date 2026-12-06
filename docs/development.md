@@ -22,9 +22,26 @@ dev/e2e.sh       # every failure mode, about 15 minutes
 dev/down.sh
 ```
 
-`dev/up.sh` reuses the `munge` and `slurm` Ansible roles and a node Dockerfile from a
-playbook outside this repository. Point `SLURM_INFRA` at it. The e2e suite is therefore
-not part of CI.
+`dev/up.sh` reuses the `munge` and `slurm` Ansible roles and a node Dockerfile from
+[mlops-demo](https://github.com/muratcanozdemir/mlops-demo/tree/main/infra/slurm). Point
+`SLURM_INFRA` at its `infra/slurm` directory.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `NFD_NODE_CPUS` | `2` | CPUs per node container (`docker run --cpus`) |
+| `NFD_NODE_MEMORY` | `1500m` | Memory per node container (`docker run --memory`) |
+| `UBUNTU_MIRROR` | the node image's | Ubuntu mirror for the node image |
+
+Slurm sizes nodes from the host, not the container limits, so the tests that need a size
+take it from `sinfo`.
+
+### In CI
+
+The `e2e` workflow runs the suite on a standard GitHub-hosted runner (4 vCPUs, 16 GB),
+with nodes of 1.5 CPUs and 3 GB, in about 30 minutes. It runs on the release PR, on any
+PR labelled `e2e`, and from the release workflow, where GoReleaser waits for it before
+publishing binaries. It checks out mlops-demo at a fixed commit; update that commit in
+`.github/workflows/e2e.yml` when the roles change.
 
 The containers print `cgroup.procs ... Device or resource busy` from slurmstepd in job
 output. This looks like an artifact of running Slurm in a container.

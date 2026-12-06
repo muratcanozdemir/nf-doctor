@@ -13,11 +13,15 @@ Run it from the pipeline's launch directory, so that `nextflow.config` is picked
 | Flag | Meaning |
 |---|---|
 | `-work DIR` | Nextflow work directory, on shared storage. Required. |
-| `-partition a,b` | Partitions to check. Default: all. |
-| `-cpus N` `-mem 32G` `-time 12:00:00` | The largest request of any task, in `sbatch` syntax. |
+| `-partition a,b` | Partitions to probe. Default: those the pipeline's processes use, with `-pipeline`; otherwise all. |
+| `-cpus N` `-mem 32G` `-time 12:00:00` | A request to check, in `sbatch` syntax. With `-pipeline` each process's own request is checked anyway. |
 | `-account A` `-qos Q` | What the pipeline submits under, so the right limits apply. |
 | `-pipeline main.nf` | Also check configuration and container images. |
+| `-revision R` | Revision of a pipeline from a repository, as `nextflow run -r`. |
 | `-profile NAME` | Nextflow profile used with `-pipeline`. |
+| `-params-file FILE` | Pipeline parameters for the dry run, as for `nextflow run`. |
+| `-attempts N` | Attempts per task whose requests are checked. Default 2, since retries often ask for more. |
+| `-dry-run-timeout 15m` | How long the dry run may take. |
 | `-cache DIR` | Image cache. Default: configuration, then `NXF_APPTAINER_CACHEDIR` (or the Singularity one), then `work/singularity`. |
 | `-wait 2m` | How long to wait for each probe job. |
 | `-pull-timeout 10m` | How long to wait for each image pull. |
@@ -33,13 +37,59 @@ are writable, the image cache is readable and Apptainer or Singularity is presen
 on a node other than the submit host when the partition has one, since a local disk would
 otherwise look shared.
 
+`sbatch --test-only` can accept a job that a limit then keeps pending. For example, a QOS
+allowing 2 CPUs per job and nodes that allocate whole cores of 2 threads hold back a job
+asking for 3 CPUs. If the probe has not finished in `-wait`, `preflight` reads Slurm's
+pending reason before cancelling it. A per-job limit or an invalid account or QOS is a
+`FAIL`, since every task asking for as much would wait too. Anything else, such as a busy
+partition, is a `SKIP` with the reason.
+
 **Pipeline** (with `-pipeline`):
 
 - Known Nextflow bugs that your configuration would trigger.
-- Every container from `nextflow inspect` is found in the cache or pulled on this host,
-  which is where Nextflow pulls them. Test pulls are discarded.
+- **Each process's request.** See below.
+- Every container is found in the cache or pulled on this host, which is where Nextflow
+  pulls them. Test pulls are discarded. Containers come from `nextflow inspect`, which
+  reads only the pipeline's scripts, and from the dry run for containers set only in
+  configuration.
 - On a compute node, each image must run `/bin/bash`, which Nextflow uses to start tasks.
   Configured `runOptions` apply.
+
+## Each process's request
+
+Resource requests are settled only when a task is created: `withLabel` and `withName`
+selectors, closures such as `{ 4.GB * task.attempt }`, `resourceLimits`, `queue` and
+`clusterOptions` all play a part. So `preflight` runs the pipeline once with `-stub-run`
+and records what each task would ask Slurm for. Every distinct request then goes to
+`sbatch --test-only`, as Nextflow would submit it, and is compared with the partition's
+time limit:
+
+```
+process requests (from a dry run with stubs; nothing is submitted)
+  FAIL  Slurm refuses ALIGN on retry 1 (8 CPU, 64 GB, 0-04:00:00): Requested node configuration is not available
+  OK    Slurm accepts every request of 23 of 24 processes
+```
+
+The dry run is kept apart from your run:
+
+- Every task runs locally, as its stub. A process without a stub is not run: `/bin/true`
+  stands in for its script.
+- Containers, Conda, modules, publishing, reports and Seqera Platform are off; outputs go
+  to a temporary directory inside `-work`, which is removed afterwards.
+- Nextflow's history and cache go to that directory too, so `-resume` and `nextflow log`
+  in the launch directory are not affected.
+- Each task fails on purpose until its last attempt (`-attempts`), so the pipeline's
+  own retry escalation is computed.
+- It is sized for a shared login node: one stub runs at a time, and Nextflow's Java gets
+  at most a 1 GB heap and two processors (`-Xms64m -Xmx1g -XX:ActiveProcessorCount=2`),
+  where Java would otherwise take a quarter of the host's memory. A one-process pipeline
+  peaked at 215 MB. Set `NXF_OPTS` to use your own settings instead; this applies to
+  `nextflow config` and `nextflow inspect` too.
+
+What it cannot reach, it says: a process without a stub creates no output files, so
+processes that need them create no tasks, and are listed as `SKIP`. If the pipeline
+cannot start, for example because an input is missing, that is a `FAIL` with Nextflow's
+message; give it the parameters you will use with `-params-file`.
 
 ## Reading the result
 

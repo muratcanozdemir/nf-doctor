@@ -17,29 +17,42 @@ import (
 
 // pipelineInfo is what Nextflow says about a pipeline in the launch directory.
 type pipelineInfo struct {
-	images []string
-	config map[string]string // flattened configuration
+	images    []string
+	inspected map[string]bool   // processes, by simple name, that inspect found a container for
+	config    map[string]string // flattened configuration
 }
 
-func inspectPipeline(pipeline, profile string, run command.Runner) (pipelineInfo, error) {
-	inspect := []string{"inspect", pipeline, "-format", "json"}
-	config := []string{"config", pipeline, "-flat"}
+// inspectPipeline reads the pipeline's configuration and containers. Nextflow's
+// cache and plugin state, the work directory inspect creates and any reports
+// written to params.outdir go to scratch, not the launch directory.
+func inspectPipeline(o Options, scratch string, run command.Runner) (pipelineInfo, error) {
+	pipeline, profile, revision := o.Pipeline, o.Profile, o.Revision
+	env := []string{"NXF_CACHE_DIR=" + filepath.Join(scratch, "inspect"), "NXF_WORK=" + filepath.Join(scratch, "inspect-work"), nxfOpts(), "nextflow"}
+	inspect := append(slices.Clone(env), "-q", "inspect", pipeline, "-format", "json")
+	config := append(slices.Clone(env), "-q", "config", pipeline, "-flat")
+	if revision != "" { // nextflow config has no -r: it reads the checked-out revision
+		inspect = append(inspect, "-r", revision)
+	}
+	if o.ParamsFile != "" {
+		inspect = append(inspect, "-params-file", o.ParamsFile)
+	}
+	inspect = append(inspect, "--outdir", filepath.Join(scratch, "inspect-outdir"))
 	if profile != "" {
 		inspect = append(inspect, "-profile", profile)
 		config = append(config, "-profile", profile)
 	}
 	var info pipelineInfo
 	// Configuration first: it is still worth reporting on if inspect fails.
-	out, err := run(2*time.Minute, "nextflow", config...)
+	out, err := run(2*time.Minute, "env", config...)
 	if err != nil {
 		return info, fmt.Errorf("nextflow config: %w: %s", err, out)
 	}
 	info.config = parseConfig(out)
-	out, err = run(5*time.Minute, "nextflow", inspect...)
+	out, err = run(5*time.Minute, "env", inspect...)
 	if err != nil {
 		return info, fmt.Errorf("nextflow inspect: %w: %s", err, out)
 	}
-	info.images, err = parseInspect(out)
+	info.images, info.inspected, err = parseInspect(out)
 	return info, err
 }
 
@@ -109,26 +122,36 @@ func knownBugs(config map[string]string, run command.Runner, report func(string,
 	}
 }
 
-func parseInspect(out string) ([]string, error) {
+// parseInspect returns the images and the processes inspect found them for.
+// inspect builds processes from the script alone, so a container set in the
+// configuration is not among them.
+func parseInspect(out string) ([]string, map[string]bool, error) {
 	// Nextflow may print notices around the JSON.
 	start := strings.Index(out, "{")
 	var doc struct {
 		Processes []struct{ Name, Container string }
 	}
 	if start < 0 {
-		return nil, fmt.Errorf("nextflow inspect printed no JSON: %s", out)
+		return nil, nil, fmt.Errorf("nextflow inspect printed no JSON: %s", out)
 	}
 	if err := json.NewDecoder(strings.NewReader(out[start:])).Decode(&doc); err != nil {
-		return nil, fmt.Errorf("reading nextflow inspect output: %w", err)
+		return nil, nil, fmt.Errorf("reading nextflow inspect output: %w", err)
 	}
 	var images []string
+	found := map[string]bool{}
 	for _, p := range doc.Processes {
 		if p.Container != "" {
 			images = append(images, p.Container)
+			found[simpleName(p.Name)] = true
 		}
 	}
 	slices.Sort(images)
-	return slices.Compact(images), nil
+	return slices.Compact(images), found, nil
+}
+
+// simpleName is a process name without the workflows it is called from.
+func simpleName(process string) string {
+	return process[strings.LastIndex(process, ":")+1:]
 }
 
 // cacheName is the file name Nextflow gives an image in its cache directory.

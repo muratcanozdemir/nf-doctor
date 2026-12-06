@@ -7,13 +7,17 @@ import (
 )
 
 // job is one row of sacct output.
-type job struct{ id, state, exit, reqMem, limit, elapsed, node, workDir string }
+type job struct {
+	id, state, exit, reqMem, limit, elapsed, node, end, workDir string
+	maxRSS                                                      float64 // MB, from the job's steps; 0 if unknown
+}
 
 // evidence is what the task left in its work directory.
 type evidence struct {
 	dirVisible bool
-	exitFile   string // content of .exitcode, "" if missing
-	stderr     string // end of .command.err
+	exitFile   string  // content of .exitcode, "" if missing
+	stderr     string  // end of .command.err
+	peakMB     float64 // peak_rss from .command.trace, 0 if absent
 }
 
 type outcome int

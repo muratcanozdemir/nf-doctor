@@ -19,8 +19,8 @@ var version = "dev"
 const usage = `usage:
   nf-doctor preflight -work DIR [-partition p1,p2] [-cpus N] [-mem 8G] [-time 1:00:00] [-cache DIR]
                       [-account A] [-qos Q]
-                      [-pipeline PATH [-profile NAME]]
-  nf-doctor explain [-log .nextflow.log]
+                      [-pipeline PATH [-revision R] [-profile NAME] [-params-file FILE]]
+  nf-doctor explain [LOG | -log LOG]   (default .nextflow.log)
   nf-doctor version`
 
 func main() {
@@ -50,17 +50,34 @@ func cli(args []string, stdout, stderr io.Writer) int {
 		fs.StringVar(&o.QOS, "qos", "", "Slurm QOS the pipeline requests")
 		fs.StringVar(&o.Pipeline, "pipeline", "", "pipeline script or name; check its configuration and container images")
 		fs.StringVar(&o.Profile, "profile", "", "Nextflow profile to use with -pipeline")
+		fs.StringVar(&o.Revision, "revision", "", "revision of a pipeline from a repository, as nextflow run -r")
+		fs.StringVar(&o.ParamsFile, "params-file", "", "pipeline parameters for the dry run, as for nextflow run")
+		fs.IntVar(&o.Attempts, "attempts", 2, "attempts per task whose requests are checked, as retries often ask for more")
+		fs.DurationVar(&o.DryRunTimeout, "dry-run-timeout", 15*time.Minute, "how long the dry run with stubs may take")
 		fs.DurationVar(&o.PullTimeout, "pull-timeout", 10*time.Minute, "how long to wait for each image pull")
 		fs.DurationVar(&o.Wait, "wait", preflight.DefaultWait, "how long to wait for each probe job")
 		if fs.Parse(args[1:]) != nil {
+			return 2
+		}
+		if fs.NArg() > 0 {
+			// Flags after an argument would otherwise be ignored without a word.
+			fmt.Fprintf(stderr, "nf-doctor: preflight takes no arguments, got %q; give the pipeline with -pipeline\n", fs.Args())
 			return 2
 		}
 		ok, err = preflight.Run(o, command.Run, stdout)
 	case "explain":
 		fs := flag.NewFlagSet("explain", flag.ContinueOnError)
 		fs.SetOutput(stderr)
-		log := fs.String("log", ".nextflow.log", "Nextflow log file")
+		log := fs.String("log", ".nextflow.log", "Nextflow log file; may also be given as the only argument")
 		if fs.Parse(args[1:]) != nil {
+			return 2
+		}
+		switch fs.NArg() {
+		case 0:
+		case 1:
+			*log = fs.Arg(0)
+		default:
+			fmt.Fprintf(stderr, "nf-doctor: explain takes one log file, got %q\n", fs.Args())
 			return 2
 		}
 		ok, err = explain.Run(*log, command.Run, stdout)

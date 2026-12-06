@@ -36,16 +36,17 @@ wait_running() { until squeue -h -t R -n "$1" | grep -q .; do sleep 2; done; }
 case ${1:?phase} in
 tasks)
   printf "process.executor='slurm'\n" > base.config
-  for w in oom bad noexec exit3 slow timeout big killed full flaky stubborn many ok; do task "$w"; done
+  for w in oom bad noexec exit3 slow timeout big killed full flaky stubborn many cascade ok; do task "$w"; done
   cp ok.log first.log; nf cached main.nf --w ok -resume
   printf "process.array=2\n" > array.config; nf array main.nf --w array -c array.config
   printf "process.executor='local'\n" > local.config; nf local main.nf --w ok -c local.config
-  expect "out of memory"          1 'Ran out of memory' -- explain oom
+  expect "out of memory"          1 'Ran out of memory' "withName: 'OOM' \\{ memory = '256 MB' \\}" -- explain oom
   expect "command not found"      1 'command was not found' -- explain bad
   expect "not executable"         1 'could not be executed' -- explain noexec
   expect "tool error"             1 'script exited 3' -- explain exit3
   expect "pre-timeout signal"     1 'SIGUSR2' -- explain slow
-  expect "TIMEOUT state"          1 'Hit the time limit' 'slurm: TIMEOUT' -- explain timeout
+  expect "TIMEOUT state"          1 'Hit the time limit' 'slurm: TIMEOUT' 'time: limit 00:01:00' "withName: 'TIMEOUT' \\{ time = '10m' \\}" -- explain timeout
+  expect "first failure, cascade" 1 'stopped because FAILFAST failed' '2 task\(s\) were cancelled when Nextflow stopped' '!Other failures' -- explain cascade
   expect "rejected submission"    1 'Slurm rejected' -- explain big
   expect "killed, no .exitcode"   1 'signal 9' '.exitcode: missing' -- explain killed
   expect "disk full"              1 'filesystem filled up' -- explain full
@@ -54,7 +55,7 @@ tasks)
   expect "several failures"       1 'MANY \(2\)' 'MANY \(3\)' '!MANY \(1\) \(job' -- explain many
   expect "success"                0 'No failed Slurm jobs' -- explain first
   expect "all cached"             0 'all 1 tasks were cached' -- explain cached
-  expect "job array element"      1 'MANY \(2\) \(job [0-9]+_0\)' 'script exited 3' -- explain array
+  expect "job array element"      1 'MANY \(2\) \(job [0-9]+_[01]\)' 'script exited 3' '!MANY \(1\) \(job' -- explain array
   expect "local executor"         2 'none through Slurm' -- explain local
   nf sleep main.nf --w sleep & run=$!
   wait_running nf-SLEEPER
@@ -62,6 +63,16 @@ tasks)
   expect "still running"          2 'still pending or running' -- explain running
   scancel -n nf-SLEEPER; wait $run
   expect "cancelled"              1 'job was cancelled' 'slurm: CANCELLED' -- explain sleep
+  # The Nextflow process dies while its job runs: the log just stops.
+  nohup timeout 500 nextflow -c base.config -log headless.log run main.nf --w sleep </dev/null >headless.out 2>&1 &
+  wait_running nf-SLEEPER
+  pkill -9 -f 'headless.log'; sleep 2
+  expect "log may still grow"     2 'still pending or running' '!without Nextflow finishing' -- explain headless
+  touch -d '-20 minutes' headless.log
+  expect "Nextflow process lost"  1 'without Nextflow finishing' 'still running unattended' -- explain headless
+  scancel -n nf-SLEEPER
+  expect "stray argument"         2 'takes no arguments' -- nf-doctor preflight main.nf -work "$D"
+  expect "log as argument"        1 'script exited 3' -- nf-doctor explain exit3.log
   sed 's/jobId: [0-9]*;/jobId: 1;/' exit3.log > stale.log
   expect "reused job ID"          2 'another run' -- explain stale
   ;;
@@ -84,7 +95,8 @@ preflight)
   expect "over partition time"    1 'exceeds the partition limit' -- preflight -partition main -time 3:00:00
   expect "garbage input"          1 'Invalid --mem' -- preflight -partition main -mem lots
   expect "QOS limit"              1 'QOSMaxWallDurationPerJobLimit' -- preflight -partition main -qos tiny -time 30
-  expect "partition QOS"          1 'QOSMaxCpuPerJobLimit' -- preflight -partition limited -cpus 4
+  # A node allocates whole cores, so the QOS limit of 2 CPUs is exceeded with 3.
+  expect "partition QOS"          1 'QOSMaxCpuPerJobLimit' -- preflight -partition limited -cpus 3
   expect "unknown account"        1 'scheduler rejects' -- preflight -partition main -account nobody
   expect "known account"          0 'scheduler accepts' -- preflight -partition main -account lab
   expect "every partition"        0 'partition limited' 'partition main' 'partition short' -- preflight
@@ -120,6 +132,26 @@ preflight)
   nf good images.nf
   expect "image cached"           0 'already cached' -- preflight -partition main -pipeline images.nf
   expect "cache not writable"     1 'is not writable on this host' -- preflight -partition main -pipeline images.nf -cache "$D/ro"
+  ;;
+
+requests)
+  # A launch directory of its own: earlier phases leave .nextflow in $D.
+  rm -rf req; mkdir req; cp requests.nf req/; cd req || exit 1
+  printf "process.executor='slurm'\n" > nextflow.config
+  # ESCALATE asks for 60% of a node, then 120% on retry, whatever the node's size.
+  printf "escalate_mb: %d\n" $(( $(sinfo -h -p main -o %m | head -1) * 6 / 10 )) > escalate.yml
+  expect "requests: refusals"     1 'Slurm refuses HUGE' 'LONGQ.*exceeds the partition limit' 'Slurm refuses ESCALATE on retry 1 \(1 CPU' '!Slurm refuses ESCALATE \(' \
+                                    'Slurm refuses BADQOS.*QOSMaxWallDurationPerJobLimit' 'accepts every request of 3 of 7' \
+                                    'NOSTUB has no stub' 'not checked: NEEDSFILE' '!Slurm refuses FITS' -- preflight -pipeline requests.nf -partition main -params-file escalate.yml
+  leftovers() { shopt -s nullglob dotglob; local f=(* "$D"/.nf-doctor-*); echo "${f[*]}"; }
+  expect "requests: no side effects" 0 '^escalate.yml nextflow.config requests.nf$' -- leftovers
+  expect "requests: one attempt"  1 '!ESCALATE' -- preflight -pipeline requests.nf -partition main -attempts 1 -params-file escalate.yml
+  expect "requests: used partition" 1 'partition main' '!partition short' -- preflight -pipeline requests.nf -params-file escalate.yml
+  echo "input: no-such.csv" > params.yml
+  expect "requests: cannot start" 1 'did not start in a dry run: .*no-such.csv' -- preflight -pipeline requests.nf -partition main -params-file params.yml
+  printf "process.executor='local'\n" > nextflow.config
+  expect "requests: not slurm"    0 'process.executor is "local"' -- preflight -pipeline requests.nf -partition main
+  cd "$D" || exit 1
   ;;
 
 examples)

@@ -13,6 +13,8 @@ process FULL    { script: 'echo x > /dev/full' }
 process FLAKY   { errorStrategy 'retry'; maxRetries 2; script: "test ${task.attempt} -ge 2" }
 process STUBBORN { errorStrategy { task.attempt < 2 ? 'retry' : 'ignore' }; maxRetries 2; script: 'exit 1' }
 process MANY    { errorStrategy 'ignore'; input: val x; script: "exit $x" }
+process FAILFAST { script: 'sleep 20; exit 1' }
+process LONG    { input: val x; script: 'sleep 300' }
 
 workflow {
     if (params.w == 'ok') OK()
@@ -30,4 +32,5 @@ workflow {
     if (params.w == 'stubborn') STUBBORN()
     if (params.w == 'many') MANY(channel.of(0, 1, 2))
     if (params.w == 'array') MANY(channel.of(0, 3))
+    if (params.w == 'cascade') { FAILFAST(); LONG(channel.of(1, 2)) }
 }
