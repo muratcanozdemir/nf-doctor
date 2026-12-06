@@ -94,13 +94,51 @@ func TestInspectFailures(t *testing.T) {
 			}
 			return "", nil
 		}
-		if _, err := inspectPipeline("main.nf", "", t.TempDir(), run); !errors.Is(err, boom) {
+		if _, err := inspectPipeline(Options{Pipeline: "main.nf"}, t.TempDir(), run); !errors.Is(err, boom) {
 			t.Errorf("%s: %v", failing, err)
 		}
 	}
 	for _, out := range []string{"no json", "{broken"} {
-		if _, err := parseInspect(out); err == nil {
+		if _, _, err := parseInspect(out); err == nil {
 			t.Errorf("%q accepted", out)
 		}
+	}
+}
+
+func TestParseInspectNames(t *testing.T) {
+	images, found, err := parseInspect(`notice {"processes":[{"name":"NFCORE_X:FASTQC","container":"q/f:1"},{"name":"B","container":""}]}`)
+	if err != nil || !slices.Equal(images, []string{"q/f:1"}) || !found["FASTQC"] || found["B"] {
+		t.Errorf("%v %v %v", images, found, err)
+	}
+}
+
+// inspect starts a session: its reports and work directory must not land in the launch directory.
+func TestInspectStaysInScratch(t *testing.T) {
+	var calls []string
+	run := func(_ time.Duration, name string, args ...string) (string, error) {
+		calls = append(calls, name+" "+strings.Join(args, " "))
+		if slices.Contains(args, "inspect") {
+			return `{"processes":[]}`, nil
+		}
+		return "", nil
+	}
+	scratch := t.TempDir()
+	o := Options{Pipeline: "nf-core/demo", Revision: "1.0.2", Profile: "test", ParamsFile: "p.yml"}
+	if _, err := inspectPipeline(o, scratch, run); err != nil {
+		t.Fatal(err)
+	}
+	config, inspect := calls[0], calls[1]
+	for _, want := range []string{"NXF_CACHE_DIR=" + scratch, "NXF_WORK=" + scratch, "-profile test"} {
+		if !strings.Contains(config, want) || !strings.Contains(inspect, want) {
+			t.Errorf("missing %q in\n%s\n%s", want, config, inspect)
+		}
+	}
+	for _, want := range []string{"-r 1.0.2", "-params-file p.yml", "--outdir " + scratch} {
+		if !strings.Contains(inspect, want) {
+			t.Errorf("missing %q in %s", want, inspect)
+		}
+	}
+	if strings.Contains(config, "-r ") { // nextflow config has no -r
+		t.Error(config)
 	}
 }

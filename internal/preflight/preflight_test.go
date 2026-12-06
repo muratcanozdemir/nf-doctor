@@ -19,7 +19,7 @@ func TestCacheName(t *testing.T) {
 }
 
 func TestParseInspect(t *testing.T) {
-	got, err := parseInspect("notice\n" + `{"processes":[{"name":"A","container":"b"},{"name":"B","container":"a"},{"name":"C","container":"b"}]}`)
+	got, _, err := parseInspect("notice\n" + `{"processes":[{"name":"A","container":"b"},{"name":"B","container":"a"},{"name":"C","container":"b"}]}`)
 	if err != nil || strings.Join(got, ",") != "a,b" {
 		t.Errorf("got %v %v", got, err)
 	}

@@ -17,6 +17,7 @@ Run it from the pipeline's launch directory, so that `nextflow.config` is picked
 | `-cpus N` `-mem 32G` `-time 12:00:00` | A request to check, in `sbatch` syntax. With `-pipeline` each process's own request is checked anyway. |
 | `-account A` `-qos Q` | What the pipeline submits under, so the right limits apply. |
 | `-pipeline main.nf` | Also check configuration and container images. |
+| `-revision R` | Revision of a pipeline from a repository, as `nextflow run -r`. |
 | `-profile NAME` | Nextflow profile used with `-pipeline`. |
 | `-params-file FILE` | Pipeline parameters for the dry run, as for `nextflow run`. |
 | `-attempts N` | Attempts per task whose requests are checked. Default 2, since retries often ask for more. |
@@ -40,8 +41,10 @@ otherwise look shared.
 
 - Known Nextflow bugs that your configuration would trigger.
 - **Each process's request.** See below.
-- Every container from `nextflow inspect` is found in the cache or pulled on this host,
-  which is where Nextflow pulls them. Test pulls are discarded.
+- Every container is found in the cache or pulled on this host, which is where Nextflow
+  pulls them. Test pulls are discarded. Containers come from `nextflow inspect`, which
+  reads only the pipeline's scripts, and from the dry run for containers set only in
+  configuration.
 - On a compute node, each image must run `/bin/bash`, which Nextflow uses to start tasks.
   Configured `runOptions` apply.
 
@@ -70,6 +73,11 @@ The dry run is kept apart from your run:
   in the launch directory are not affected.
 - Each task fails on purpose until its last attempt (`-attempts`), so the pipeline's
   own retry escalation is computed.
+- It is sized for a shared login node: one stub runs at a time, and Nextflow's Java gets
+  at most a 1 GB heap and two processors (`-Xms64m -Xmx1g -XX:ActiveProcessorCount=2`),
+  where Java would otherwise take a quarter of the host's memory. A one-process pipeline
+  peaked at 215 MB. Set `NXF_OPTS` to use your own settings instead; this applies to
+  `nextflow config` and `nextflow inspect` too.
 
 What it cannot reach, it says: a process without a stub creates no output files, so
 processes that need them create no tasks, and are listed as `SKIP`. If the pipeline

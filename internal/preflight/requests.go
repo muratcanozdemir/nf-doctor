@@ -29,11 +29,25 @@ type request struct {
 
 // dryRun is what a stub run of the pipeline revealed.
 type dryRun struct {
-	requests  map[string][]request // by process name, then attempt
-	noStub    []string             // processes whose request was resolved but which have no stub
-	unreached []string             // processes defined in the run that never created a task
-	startErr  string               // why the pipeline did not start, if it did not
-	stopErr   string               // why it stopped early, if it did after some tasks
+	requests   map[string][]request // by process name, then attempt
+	noStub     []string             // processes whose request was resolved but which have no stub
+	containers map[string]string    // by process name, as the dry run resolved them
+	unreached  []string             // processes defined in the run that never created a task
+	startErr   string               // why the pipeline did not start, if it did not
+	stopErr    string               // why it stopped early, if it did after some tasks
+}
+
+// DefaultNXFOpts bounds the JVMs preflight starts, since it may run on a shared
+// login node: Java would otherwise size its heap at a quarter of the host's
+// memory and its threads by the host's CPUs. A dry run of a one-process
+// pipeline peaked at 215 MB. NXF_OPTS, if set, is used instead.
+const DefaultNXFOpts = "-Xms64m -Xmx1g -XX:ActiveProcessorCount=2"
+
+func nxfOpts() string {
+	if opts := os.Getenv("NXF_OPTS"); opts != "" {
+		return "NXF_OPTS=" + opts
+	}
+	return "NXF_OPTS=" + DefaultNXFOpts
 }
 
 // dryRunReplacer fills in dryrun.config's placeholders.
@@ -53,11 +67,14 @@ func runDryRun(o Options, dir string, run command.Runner) (dryRun, error) {
 	log := filepath.Join(dir, "nextflow.log")
 	args := []string{
 		// Keep the dry run out of the launch directory's history and cache.
-		"NXF_CACHE_DIR=" + filepath.Join(dir, "cache"), "NXF_ANSI_LOG=false",
+		"NXF_CACHE_DIR=" + filepath.Join(dir, "cache"), "NXF_ANSI_LOG=false", nxfOpts(),
 		"nextflow", "-log", log, "run", o.Pipeline, "-stub-run", "-ansi-log", "false",
 		"-work-dir", filepath.Join(dir, "work"), "-c", config,
 		// Pipelines that publish through params.outdir write here instead.
 		"--outdir", filepath.Join(dir, "outdir"),
+	}
+	if o.Revision != "" {
+		args = append(args, "-r", o.Revision)
 	}
 	if o.Profile != "" {
 		args = append(args, "-profile", o.Profile)
@@ -75,7 +92,7 @@ func runDryRun(o Options, dir string, run command.Runner) (dryRun, error) {
 		d.startErr = startError(out, runErr)
 		return d, nil
 	}
-	d.requests, d.noStub, err = parseTrace(string(data))
+	d.requests, d.noStub, d.containers, err = parseTrace(string(data))
 	if err != nil {
 		return d, err
 	}
@@ -121,15 +138,17 @@ func definedProcesses(log string) []string {
 	return slices.Compact(names)
 }
 
-// parseTrace reads the dry run's trace: process, tag, attempt, cpus, memory, time, queue.
-func parseTrace(text string) (map[string][]request, []string, error) {
+// parseTrace reads the dry run's trace: process, tag, attempt, cpus, memory, time,
+// queue, container.
+func parseTrace(text string) (map[string][]request, []string, map[string]string, error) {
 	requests := map[string][]request{}
 	noStub := map[string]bool{}
+	containers := map[string]string{}
 	lines := strings.Split(strings.TrimSpace(text), "\n")
 	for _, line := range lines[min(1, len(lines)):] {
 		f := strings.Split(line, "\t")
-		if len(f) != 7 {
-			return nil, nil, fmt.Errorf("unexpected trace line %q", line)
+		if len(f) != 8 {
+			return nil, nil, nil, fmt.Errorf("unexpected trace line %q", line)
 		}
 		process, tag := f[0], f[1]
 		_, rest, _ := strings.Cut(tag, "|")
@@ -139,26 +158,29 @@ func parseTrace(text string) (map[string][]request, []string, error) {
 		}
 		attempt, err := strconv.Atoi(f[2])
 		if err != nil || attempt < 1 {
-			return nil, nil, fmt.Errorf("cannot read attempt %q of %s", f[2], process)
+			return nil, nil, nil, fmt.Errorf("cannot read attempt %q of %s", f[2], process)
 		}
 		r := request{clusterOptions: options}
 		r.cpus, _ = strconv.Atoi(f[3])
 		var ok bool
 		if r.memMB, ok = nextflowMemoryMB(f[4]); !ok {
-			return nil, nil, fmt.Errorf("cannot read memory %q of %s", f[4], process)
+			return nil, nil, nil, fmt.Errorf("cannot read memory %q of %s", f[4], process)
 		}
 		if r.time, ok = nextflowDuration(f[5]); !ok {
-			return nil, nil, fmt.Errorf("cannot read time %q of %s", f[5], process)
+			return nil, nil, nil, fmt.Errorf("cannot read time %q of %s", f[5], process)
 		}
 		if f[6] != "-" {
 			r.queue = f[6]
+		}
+		if f[7] != "-" && f[7] != "" {
+			containers[process] = f[7]
 		}
 		// The first task of a process stands for all of its tasks.
 		if attempts := requests[process]; len(attempts) == attempt-1 {
 			requests[process] = append(attempts, r)
 		}
 	}
-	return requests, slices.Sorted(maps.Keys(noStub)), nil
+	return requests, slices.Sorted(maps.Keys(noStub)), containers, nil
 }
 
 // nextflowMemoryMB converts Nextflow's "100 GB" to megabytes, as its Slurm

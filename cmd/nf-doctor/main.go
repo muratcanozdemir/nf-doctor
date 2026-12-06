@@ -19,7 +19,7 @@ var version = "dev"
 const usage = `usage:
   nf-doctor preflight -work DIR [-partition p1,p2] [-cpus N] [-mem 8G] [-time 1:00:00] [-cache DIR]
                       [-account A] [-qos Q]
-                      [-pipeline PATH [-profile NAME] [-params-file FILE]]
+                      [-pipeline PATH [-revision R] [-profile NAME] [-params-file FILE]]
   nf-doctor explain [LOG | -log LOG]   (default .nextflow.log)
   nf-doctor version`
 
@@ -50,6 +50,7 @@ func cli(args []string, stdout, stderr io.Writer) int {
 		fs.StringVar(&o.QOS, "qos", "", "Slurm QOS the pipeline requests")
 		fs.StringVar(&o.Pipeline, "pipeline", "", "pipeline script or name; check its configuration and container images")
 		fs.StringVar(&o.Profile, "profile", "", "Nextflow profile to use with -pipeline")
+		fs.StringVar(&o.Revision, "revision", "", "revision of a pipeline from a repository, as nextflow run -r")
 		fs.StringVar(&o.ParamsFile, "params-file", "", "pipeline parameters for the dry run, as for nextflow run")
 		fs.IntVar(&o.Attempts, "attempts", 2, "attempts per task whose requests are checked, as retries often ask for more")
 		fs.DurationVar(&o.DryRunTimeout, "dry-run-timeout", 15*time.Minute, "how long the dry run with stubs may take")

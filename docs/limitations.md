@@ -16,8 +16,12 @@ title: Limitations
 - `explain` suggests memory from Slurm's samples, taken every 30 seconds by default, so a
   short spike may go unmeasured; it then doubles the request.
 - One compute node per partition is probed. Other nodes may differ.
-- `-pipeline` relies on `nextflow inspect` and a stub run. Neither has been tested with an
-  nf-core pipeline yet.
+- `-pipeline` has been run against one nf-core pipeline, nf-core/demo 1.0.2 with its `test`
+  profile: three images pulled and run, three processes' requests checked, and one
+  module (SEQTK_TRIM) found without a stub. Larger pipelines have not been tried.
+- A container set in configuration is taken from the dry run, where container engines
+  are off. A configuration that chooses the image by `workflow.containerEngine` would be
+  resolved for no engine.
 - Singularity (as opposed to Apptainer) follows the same code path but has not been run.
 - Image pulls from private registries have not been tested.
 - A retry is recognised by task name. Two tasks with the same name could be confused.

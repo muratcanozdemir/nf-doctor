@@ -28,7 +28,7 @@ var ErrIncomplete = errors.New("some checks could not run")
 // Options are the inputs of a preflight check.
 type Options struct {
 	Work, Partitions, Mem, Time, Cache string
-	Pipeline, Profile                  string
+	Pipeline, Profile, Revision        string
 	Account, QOS, ParamsFile           string
 	CPUs                               int
 	Wait, PullTimeout, DryRunTimeout   time.Duration
@@ -91,7 +91,7 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 	var local, used []string
 	var runOptions string
 	if o.Pipeline != "" {
-		info, err := inspectPipeline(o.Pipeline, o.Profile, dir, run)
+		info, err := inspectPipeline(o, dir, run)
 		if info.config != nil {
 			fmt.Fprintln(w, "nextflow")
 			knownBugs(info.config, run, report)
@@ -103,19 +103,19 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 		if o.Cache, err = cacheDir(o.Cache, info, work); err != nil {
 			return false, err
 		}
-		images := info.images
-		fmt.Fprintf(w, "images (pulled on %s, as Nextflow does)\n", host)
-		if len(images) == 0 {
-			report("INFO", "nextflow inspect lists no containers")
-		} else {
-			local = checkImages(images, o.Cache, dir, o.PullTimeout, run, report)
-		}
 		fmt.Fprintln(w, "process requests (from a dry run with stubs; nothing is submitted)")
 		d, err := runDryRun(o, dir, run)
 		if err != nil {
 			return false, err
 		}
 		used = checkRequests(d, info.config, as, run, report)
+		images := withConfigContainers(info, d)
+		fmt.Fprintf(w, "images (pulled on %s, as Nextflow does)\n", host)
+		if len(images) == 0 {
+			report("INFO", "the pipeline uses no containers")
+		} else {
+			local = checkImages(images, o.Cache, dir, o.PullTimeout, run, report)
+		}
 	}
 	partitions := strings.FieldsFunc(o.Partitions, func(r rune) bool { return r == ',' || r == ' ' })
 	if o.Partitions == "" && len(used) > 0 {
@@ -238,4 +238,19 @@ func probeCache(dir string) string {
 		return ""
 	}
 	return dir
+}
+
+// withConfigContainers adds the containers that only the configuration sets.
+// nextflow inspect does not see those; the dry run does, but with container
+// engines off, so for processes inspect found it is the better source: nf-core
+// modules choose their image by container engine.
+func withConfigContainers(info pipelineInfo, d dryRun) []string {
+	images := slices.Clone(info.images)
+	for process, image := range d.containers {
+		if !info.inspected[simpleName(process)] {
+			images = append(images, image)
+		}
+	}
+	slices.Sort(images)
+	return slices.Compact(images)
 }
