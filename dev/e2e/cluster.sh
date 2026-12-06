@@ -55,7 +55,7 @@ tasks)
   expect "several failures"       1 'MANY \(2\)' 'MANY \(3\)' '!MANY \(1\) \(job' -- explain many
   expect "success"                0 'No failed Slurm jobs' -- explain first
   expect "all cached"             0 'all 1 tasks were cached' -- explain cached
-  expect "job array element"      1 'MANY \(2\) \(job [0-9]+_0\)' 'script exited 3' -- explain array
+  expect "job array element"      1 'MANY \(2\) \(job [0-9]+_[01]\)' 'script exited 3' '!MANY \(1\) \(job' -- explain array
   expect "local executor"         2 'none through Slurm' -- explain local
   nf sleep main.nf --w sleep & run=$!
   wait_running nf-SLEEPER
