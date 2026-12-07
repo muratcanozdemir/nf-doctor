@@ -73,16 +73,21 @@ nf-doctor usage -site -user alice,bob -account lab
 | `-account a,b` | Only these Slurm accounts. |
 | `-json` `-min-tasks N` | As above. |
 
-The table gains a user column, and a total per user follows it:
+The table gains a user column. Totals per user follow, broken down by the work directory
+of their runs, which usually names the project:
 
 ```
 user   process  tasks  cpus  cpus used  memory   peak    time      longest   idle cpu-h  idle GB-h
 alice  NF_SORT  3      8     1.0        32.0 GB  2.0 GB  08:00:00  00:30:00  10.5        45.0
 bob    FIT      1      1     1.0        4.0 GB   3.0 GB  01:00:00  00:05:00  0.0         0.1
 
-By user:
-  alice            3 tasks      10.5 idle CPU-hours      45.0 idle GB-hours
-  bob              1 tasks       0.0 idle CPU-hours       0.1 idle GB-hours
+By user, and by the work directory of their runs:
+                           tasks  idle cpu-h  idle GB-h
+  alice                    3      10.5        45.0
+    /shared/alice/rna/work 2      10.0        40.0
+    /shared/alice/wgs/work 1      0.5         5.0
+  bob                      1      0.0         0.1
+    /scratch/bob/work      1      0.0         0.1
 ```
 
 Suggestions come as one block per user, ready to send them:
@@ -108,8 +113,13 @@ What differs from reading logs:
 - **Other users' jobs.** Slurm shows them only to operators and administrators when
   `PrivateData` in `slurm.conf` hides jobs. If every job found is your own, `usage` says
   so.
-- **Size.** It reads the whole period from `sacct` in one call, for up to 10 minutes. On a
-  busy site, use a shorter period.
+- **Work directories** come from accounting (`WorkDir`, the task's directory, two levels
+  down from the run's work directory).
+- **Size.** It reads the period from `sacct` a day at a time, and adds up each day before
+  reading the next, so a long period takes longer but not more memory. A job running
+  across midnight is counted once. This needs `-since` and `-until` in a form it can read:
+  `now`, `now-7days` (or `hours`, `minutes`, `weeks`), or a date such as `2026-11-01` or
+  `2026-11-01T08:00`. Anything else `sacct` accepts goes to it as one period.
 
 ## Exit status
 
