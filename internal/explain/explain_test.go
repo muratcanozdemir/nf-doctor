@@ -468,3 +468,34 @@ func TestOldFinishedLogIsNotLost(t *testing.T) {
 		t.Errorf("%v\n%s", err, out.String())
 	}
 }
+
+// Two tasks with the same name both fail and are retried; one retry succeeds.
+// From Nextflow 25.10.0 on the test cluster.
+func TestRetryChain(t *testing.T) {
+	log := parseLog(`
+[Task submitter] DEBUG nextflow.executor.GridTaskHandler - [SLURM] submitted process T (same) > jobId: 18; workDir: /w/b1/2d2969aa
+[Task submitter] DEBUG nextflow.executor.GridTaskHandler - [SLURM] submitted process T (same) > jobId: 20; workDir: /w/c1/40fd24bb
+[TaskFinalizer-3] INFO  nextflow.processor.TaskProcessor - [c1/40fd24] NOTE: Process ` + "`T (same)`" + ` terminated with an error exit status (1) -- Execution is retried (1)
+[TaskFinalizer-1] INFO  nextflow.processor.TaskProcessor - [b1/2d2969] NOTE: Process ` + "`T (same)`" + ` terminated with an error exit status (1) -- Execution is retried (1)
+[Task submitter] DEBUG nextflow.executor.GridTaskHandler - [SLURM] submitted process T (same) > jobId: 21; workDir: /w/99/df319ecc
+[Task submitter] INFO  nextflow.Session - [99/df319e] Re-submitted process > T (same)
+[Task submitter] DEBUG nextflow.executor.GridTaskHandler - [SLURM] submitted process T (same) > jobId: 22; workDir: /w/69/4d0d13dd
+[Task submitter] INFO  nextflow.Session - [69/4d0d13] Re-submitted process > T (same)
+[TaskFinalizer-4] INFO  nextflow.processor.TaskProcessor - [99/df319e] NOTE: Process ` + "`T (same)`" + ` terminated with an error exit status (1) -- Error is ignored
+`)
+	at := func(id, dir, state string) attempt {
+		return attempt{task{"T (same)", id, dir}, job{id: id, state: state}}
+	}
+	attempts := []attempt{
+		at("18", "/w/b1/2d2969aa", "FAILED"), at("20", "/w/c1/40fd24bb", "FAILED"),
+		at("21", "/w/99/df319ecc", "FAILED"), at("22", "/w/69/4d0d13dd", "COMPLETED"),
+	}
+	for i, want := range []bool{true, false, false} {
+		if got := recoveredByRetry(log, attempts, i); got != want {
+			t.Errorf("job %s: recovered %v, want %v", attempts[i].jobID, got, want)
+		}
+	}
+	if h := shortHash("/w/3b/c6ff1b226a0892573e61cd3d93d856/"); h != "3b/c6ff1b" {
+		t.Error(h)
+	}
+}
