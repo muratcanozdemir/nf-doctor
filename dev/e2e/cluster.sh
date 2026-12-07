@@ -108,7 +108,7 @@ tasks)
   sed 's/jobId: [0-9]*;/jobId: 1;/' exit3.log > stale.log
   expect "reused job ID"          2 'another run' -- explain stale
   # Without logs, from accounting: alice sees only her own jobs here, and is told so.
-  expect "usage: site"            0 'alice +MANY' 'By user:' "Every job found is alice's" -- nf-doctor usage -site -since now-1days
+  expect "usage: site"            0 'alice +MANY' 'By user, and by the work directory' '^ +/shared/alice/e2e.*/work +[0-9]+ ' "Every job found is alice's" -- nf-doctor usage -site -since now-1days
   expect "usage: site, one user"  0 'alice +MANY' "!Every job found" -- nf-doctor usage -site -since now-1days -user alice
   echo "Nextflow runs:"; sed 's/^/  /' times.txt
   ;;
