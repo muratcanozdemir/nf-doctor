@@ -90,6 +90,7 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 	}
 	var local, used []string
 	var runOptions, inputs string
+	tasks := 0
 	var config map[string]string
 	if o.Pipeline != "" {
 		info, err := inspectPipeline(o, dir, run)
@@ -112,6 +113,7 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 			return false, err
 		}
 		used = checkRequests(d, info.config, as, run, report)
+		tasks = d.tasks
 		if d.startErr == "" {
 			inputs = writeInputs(dir, report)
 		}
@@ -141,6 +143,10 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 	if config != nil && config["process.executor"] == "slurm" {
 		fmt.Fprintln(w, "resource limits")
 		checkLimits(config, partitions, run, report)
+	}
+	if config == nil || config["process.executor"] == "slurm" {
+		fmt.Fprintln(w, "job limits")
+		checkJobLimits(o, config, tasks, run, report)
 	}
 	for _, p := range partitions {
 		fmt.Fprintf(w, "partition %s\n", p)

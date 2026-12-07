@@ -1,0 +1,49 @@
+Current Association Manager state
+
+Association Records
+
+ClusterName=nfd Account=root UserName= Partition= Priority=0 ID=1
+    SharesRaw/Norm/Level/Factor=1/0.00/1/0.00
+    UsageRaw/Norm/Efctv=176.00/1.00/1.00
+    ParentAccount= Lineage=/ DefAssoc=No
+    GrpJobs=N(0) GrpJobsAccrue=N(0)
+    GrpSubmitJobs=N(0) GrpWall=N(1.47)
+    GrpTRES=cpu=N(0),mem=N(0),energy=N(0),node=N(0),billing=N(0),fs/disk=N(0),vmem=N(0),pages=N(0)
+    GrpTRESMins=cpu=N(2),mem=N(3003),energy=N(0),node=N(1),billing=N(2),fs/disk=N(0),vmem=N(0),pages=N(0)
+    GrpTRESRunMins=cpu=N(0),mem=N(0),energy=N(0),node=N(0),billing=N(0),fs/disk=N(0),vmem=N(0),pages=N(0)
+    MaxJobs= MaxJobsAccrue= MaxSubmitJobs= MaxWallPJ=
+    MaxTRESPJ=
+    MaxTRESPN=
+    MaxTRESMinsPJ=
+    MinPrioThresh=
+    Comment=(null)
+ClusterName=nfd Account=lab UserName= Partition= Priority=0 ID=3
+    SharesRaw/Norm/Level/Factor=1/0.50/2/0.00
+    UsageRaw/Norm/Efctv=176.00/0.00/0.00
+    ParentAccount=root(1) Lineage=/lab/ DefAssoc=Yes
+    GrpJobs=1(0) GrpJobsAccrue=N(0)
+    GrpSubmitJobs=N(0) GrpWall=N(1.47)
+    GrpTRES=cpu=N(0),mem=N(0),energy=N(0),node=N(0),billing=N(0),fs/disk=N(0),vmem=N(0),pages=N(0)
+    GrpTRESMins=cpu=N(2),mem=N(3003),energy=N(0),node=N(1),billing=N(2),fs/disk=N(0),vmem=N(0),pages=N(0)
+    GrpTRESRunMins=cpu=N(0),mem=N(0),energy=N(0),node=N(0),billing=N(0),fs/disk=N(0),vmem=N(0),pages=N(0)
+    MaxJobs= MaxJobsAccrue= MaxSubmitJobs= MaxWallPJ=
+    MaxTRESPJ=
+    MaxTRESPN=
+    MaxTRESMinsPJ=
+    MinPrioThresh=
+    Comment=(null)
+ClusterName=nfd Account=lab UserName=alice(1002) Partition= Priority=0 ID=4
+    SharesRaw/Norm/Level/Factor=1/1.00/1/1.00
+    UsageRaw/Norm/Efctv=176.00/0.00/0.00
+    ParentAccount= Lineage=/lab/0-alice/ DefAssoc=Yes
+    GrpJobs=N(0) GrpJobsAccrue=N(0)
+    GrpSubmitJobs=N(0) GrpWall=N(1.47)
+    GrpTRES=cpu=N(0),mem=N(0),energy=N(0),node=N(0),billing=N(0),fs/disk=N(0),vmem=N(0),pages=N(0)
+    GrpTRESMins=cpu=N(2),mem=N(3003),energy=N(0),node=N(1),billing=N(2),fs/disk=N(0),vmem=N(0),pages=N(0)
+    GrpTRESRunMins=cpu=N(0),mem=N(0),energy=N(0),node=N(0),billing=N(0),fs/disk=N(0),vmem=N(0),pages=N(0)
+    MaxJobs= MaxJobsAccrue= MaxSubmitJobs= MaxWallPJ=
+    MaxTRESPJ=
+    MaxTRESPN=
+    MaxTRESMinsPJ=
+    MinPrioThresh=
+    Comment=(null)

@@ -44,6 +44,25 @@ pending reason before cancelling it. A per-job limit or an invalid account or QO
 `FAIL`, since every task asking for as much would wait too. Anything else, such as a busy
 partition, is a `SKIP` with the reason.
 
+**Job limits.** Nextflow keeps up to `executor.queueSize` jobs queued at once (100 by
+default). Slurm may take fewer from you: `MaxSubmitJobs` and `GrpSubmitJobs` of your
+association and the accounts above it, and the per-user, per-account and group limits of
+the QOS (`-qos`, or your default). Past such a limit `sbatch` refuses the job, and the run
+stops:
+
+```
+FAIL  Slurm takes 5 more queued jobs from you (MaxSubmitJobs of alice in account lab: 5,
+      0 in use), but Nextflow queues up to 24 at once (Nextflow's default
+      executor.queueSize of 100; the pipeline has 24 tasks in the dry run): sbatch refuses
+      the rest and the run stops. Set executor.queueSize = 5, or less if you run other
+      pipelines at the same time
+```
+
+With `-pipeline` this is a `FAIL` when the dry run has more tasks than Slurm takes, and
+`OK` when it has fewer; without, a `WARN`. Limits on running jobs (`MaxJobs`, `GrpJobs`,
+`MaxJobsPerUser`) only make jobs wait, and are reported as `INFO`. Only checked where
+Slurm enforces limits (`AccountingStorageEnforce` includes `limits`).
+
 **Pipeline** (with `-pipeline`):
 
 - Known Nextflow bugs that your configuration would trigger.

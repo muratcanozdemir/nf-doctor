@@ -33,6 +33,7 @@ type dryRun struct {
 	noStub     []string             // processes whose request was resolved but which have no stub
 	containers map[string]string    // by process name, as the dry run resolved them
 	unreached  []string             // processes defined in the run that never created a task
+	tasks      int                  // tasks created, counting each once
 	startErr   string               // why the pipeline did not start, if it did not
 	stopErr    string               // why it stopped early, if it did after some tasks
 }
@@ -96,6 +97,7 @@ func runDryRun(o Options, dir string, run command.Runner) (dryRun, error) {
 	if err != nil {
 		return d, err
 	}
+	d.tasks = countTasks(string(data))
 	// Failed tasks are ignored, so a failed run means the pipeline itself
 	// stopped: its parameters, inputs or code.
 	if runErr != nil {
@@ -140,6 +142,17 @@ func definedProcesses(log string) []string {
 
 // parseTrace reads the dry run's trace: process, tag, attempt, cpus, memory, time,
 // queue, container.
+// countTasks counts the trace's first attempts: one per task.
+func countTasks(trace string) int {
+	n := 0
+	for line := range strings.SplitSeq(trace, "\n") {
+		if f := strings.Split(line, "\t"); len(f) == 8 && f[2] == "1" {
+			n++
+		}
+	}
+	return n
+}
+
 func parseTrace(text string) (map[string][]request, []string, map[string]string, error) {
 	requests := map[string][]request{}
 	noStub := map[string]bool{}
