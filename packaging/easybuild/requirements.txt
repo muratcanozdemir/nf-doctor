@@ -1,0 +1,4 @@
+# EasyBuild for CI's build of the easyconfig. Dependabot updates it.
+easybuild-framework==5.4.2
+easybuild-easyblocks==5.4.2
+easybuild-easyconfigs==5.4.2

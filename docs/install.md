@@ -43,6 +43,22 @@ A recipe is in
 and is built in CI. It has not been submitted to Bioconda yet, so `conda install` does not
 find nf-doctor.
 
+## With Spack or EasyBuild
+
+For sites that install software as environment modules: a Spack package in
+[`packaging/spack`](https://github.com/muratcanozdemir/nf-doctor/tree/main/packaging/spack)
+and an EasyBuild easyconfig in
+[`packaging/easybuild`](https://github.com/muratcanozdemir/nf-doctor/tree/main/packaging/easybuild).
+Both build from the released source, and CI installs both. Neither is in Spack's or
+EasyBuild's own repositories yet, so use them from a checkout:
+
+```sh
+spack repo add nf-doctor/packaging/spack/spack_repo/nf_doctor
+spack install nf-doctor
+
+eb nf-doctor/packaging/easybuild/nf-doctor-0.3.0.eb --robot
+```
+
 ## With Go
 
 ```sh

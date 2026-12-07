@@ -156,16 +156,17 @@ func TestCheckRequestsWithoutSlurm(t *testing.T) {
 }
 
 func TestDryRunConfigIsFilledIn(t *testing.T) {
-	config := dryRunReplacer("/t/trace.tsv", 3).Replace(dryRunConfig)
-	for _, placeholder := range []string{"TRACE_FILE", "ATTEMPTS"} {
+	config := dryRunReplacer("/t/trace.tsv", "/t/dryrun-shell.sh", 3).Replace(dryRunConfig)
+	for _, placeholder := range []string{"TRACE_FILE", "SHELL_FILE", "ATTEMPTS"} {
 		if strings.Contains(config, placeholder) {
 			t.Errorf("%s left in:\n%s", placeholder, config)
 		}
 	}
-	if !strings.Contains(config, "task.attempt < 3") || !strings.Contains(config, "file = '/t/trace.tsv'") {
+	if !strings.Contains(config, "task.attempt < 3") || !strings.Contains(config, "file = '/t/trace.tsv'") ||
+		!strings.Contains(config, "['/bin/bash', '/t/dryrun-shell.sh', 'fail']") {
 		t.Error(config)
 	}
-	if dryRunReplacer("x", 0).Replace("ATTEMPTS") != "1" {
+	if dryRunReplacer("x", "y", 0).Replace("ATTEMPTS") != "1" {
 		t.Error("attempts below 1")
 	}
 }
@@ -255,7 +256,30 @@ func TestConfigContainersAreAdded(t *testing.T) {
 		"NFCORE_X:CUSTOM": "from-config:2",          // set only in config: added
 		"OTHER":           "from-config:2",
 	}}
-	if got := withConfigContainers(info, d); !slices.Equal(got, []string{"from-config:2", "quay.io/fastqc:1"}) {
+	if got := withConfigContainers(info, d, ""); !slices.Equal(got, []string{"from-config:2", "quay.io/fastqc:1"}) {
+		t.Error(got)
+	}
+	if got := withConfigContainers(info, d, "quay.io"); !slices.Equal(got, []string{"quay.io/fastqc:1", "quay.io/from-config:2"}) {
+		t.Error(got)
+	}
+}
+
+func TestWithRegistry(t *testing.T) {
+	for image, want := range map[string]string{
+		"biocontainers/fastqc:0.12.1":                   "quay.io/biocontainers/fastqc:0.12.1",
+		"ubuntu:22.04":                                  "quay.io/ubuntu:22.04",
+		"quay.io/biocontainers/fq:0.12":                 "quay.io/biocontainers/fq:0.12",
+		"community.wave.seqera.io/x:1":                  "community.wave.seqera.io/x:1",
+		"localhost:5000/tool:1":                         "localhost:5000/tool:1",
+		"docker://biocontainers/x:1":                    "docker://biocontainers/x:1",
+		"https://depot.galaxyproject.org/singularity/x": "https://depot.galaxyproject.org/singularity/x",
+		"/images/x.sif":                                 "/images/x.sif",
+	} {
+		if got := withRegistry(image, "quay.io/"); got != want {
+			t.Errorf("%s: got %s, want %s", image, got, want)
+		}
+	}
+	if got := withRegistry("biocontainers/x:1", ""); got != "biocontainers/x:1" {
 		t.Error(got)
 	}
 }

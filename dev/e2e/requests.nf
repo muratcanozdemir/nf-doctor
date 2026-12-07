@@ -2,7 +2,10 @@
 // runs for real writes REAL-RAN, which the test treats as a failure.
 params.outdir = 'results'
 params.escalate_mb = 10240
-process FITS     { cpus 2; memory '1 GB'; time '30m'; input: val x; output: val x
+// The eval() output, as nf-core modules report versions, runs a tool that the
+// dry run does not have; it must not stop the run.
+process FITS     { cpus 2; memory '1 GB'; time '30m'; input: val x
+  output: val x; eval('nfd-no-such-tool --version | grep -Eo "[0-9]+(\\.[0-9]+)+"')
   script: 'echo FITS >> REAL-RAN'
   stub: 'true' }
 process HUGE     { cpus 64; memory '900 GB'; input: val x

@@ -90,6 +90,7 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 	}
 	var local, used []string
 	var runOptions, inputs string
+	tasks := 0
 	var config map[string]string
 	if o.Pipeline != "" {
 		info, err := inspectPipeline(o, dir, run)
@@ -112,10 +113,11 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 			return false, err
 		}
 		used = checkRequests(d, info.config, as, run, report)
+		tasks = d.tasks
 		if d.startErr == "" {
 			inputs = writeInputs(dir, report)
 		}
-		images := withConfigContainers(info, d)
+		images := withConfigContainers(info, d, info.setting("registry"))
 		fmt.Fprintf(w, "images (pulled on %s, as Nextflow does)\n", host)
 		if len(images) == 0 {
 			report("INFO", "the pipeline uses no containers")
@@ -141,6 +143,10 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 	if config != nil && config["process.executor"] == "slurm" {
 		fmt.Fprintln(w, "resource limits")
 		checkLimits(config, partitions, run, report)
+	}
+	if config == nil || config["process.executor"] == "slurm" {
+		fmt.Fprintln(w, "job limits")
+		checkJobLimits(o, config, tasks, run, report)
 	}
 	for _, p := range partitions {
 		fmt.Fprintf(w, "partition %s\n", p)
@@ -257,13 +263,17 @@ func probeCache(dir string) string {
 // withConfigContainers adds the containers that only the configuration sets.
 // nextflow inspect does not see those; the dry run does, but with container
 // engines off, so for processes inspect found it is the better source: nf-core
-// modules choose their image by container engine.
-func withConfigContainers(info pipelineInfo, d dryRun) []string {
+// modules choose their image by container engine. Names are given the
+// registry as Nextflow gives them.
+func withConfigContainers(info pipelineInfo, d dryRun, registry string) []string {
 	images := slices.Clone(info.images)
 	for process, image := range d.containers {
 		if !info.inspected[simpleName(process)] {
 			images = append(images, image)
 		}
+	}
+	for i := range images {
+		images[i] = withRegistry(images[i], registry)
 	}
 	slices.Sort(images)
 	return slices.Compact(images)

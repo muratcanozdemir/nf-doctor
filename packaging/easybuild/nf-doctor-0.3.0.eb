@@ -1,0 +1,31 @@
+# An EasyBuild easyconfig for nf-doctor, to be offered to easybuilders/easybuild-easyconfigs.
+# CI builds it with EasyBuild. It needs no toolchain: the binary is static.
+easyblock = 'CmdCp'
+
+name = 'nf-doctor'
+version = '0.3.0'
+
+homepage = 'https://muratcanozdemir.github.io/nf-doctor/'
+description = """Checks a Slurm site before a Nextflow run, and explains failures after one."""
+
+toolchain = SYSTEM
+
+source_urls = ['https://github.com/muratcanozdemir/nf-doctor/archive/refs/tags/']
+sources = [{'download_filename': 'v%(version)s.tar.gz', 'filename': SOURCE_TAR_GZ}]
+checksums = ['9ea26e31e2e5e2707997aaf5975a0ce2de6ac470b5cab9035ff5ce0d64b248eb']
+
+builddependencies = [('Go', '1.26.10')]
+
+# nf-doctor has no dependencies; the Go caches stay in the build directory.
+cmds_map = [('.*', "CGO_ENABLED=0 GOCACHE=%(builddir)s/gocache GOMODCACHE=%(builddir)s/gomod go build -trimpath "
+                   "-ldflags '-s -w -X main.version=%(version)s' -o nf-doctor ./cmd/nf-doctor")]
+files_to_copy = [(['nf-doctor'], 'bin')]
+
+sanity_check_paths = {
+    'files': ['bin/nf-doctor'],
+    'dirs': [],
+}
+
+sanity_check_commands = ['nf-doctor version']
+
+moduleclass = 'bio'

@@ -12,20 +12,30 @@ title: Limitations
   that depends on input size (`task.attempt` works, `reads.size()` does not) is computed
   from the stubs' empty files.
 - Requests are checked with `sbatch --test-only`, which judges a single job. Limits on how
-  many jobs you may run or queue (`MaxJobs`, `MaxSubmitJobs`) are not checked before a
-  run; `explain` names them when they hold jobs back.
+  many jobs you may run or queue are checked against `executor.queueSize`: those of your
+  association and the accounts above it, and of the QOS you name or your default one.
+  A partition's QOS is not read. Jobs in use of a QOS are counted from `squeue`, which
+  shows only your own where `PrivateData` hides others.
 - `explain` suggests memory from Slurm's samples, taken every 30 seconds by default, so a
   short spike may go unmeasured; it then doubles the request.
 - One compute node per partition is probed. Other nodes may differ.
-- `-pipeline` has been run against one nf-core pipeline, nf-core/demo 1.0.2 with its `test`
-  profile: three images pulled and run, three processes' requests checked, and one
-  module (SEQTK_TRIM) found without a stub. Larger pipelines have not been tried.
+- `-pipeline` has been run against two nf-core pipelines with their `test` profiles:
+  nf-core/demo 1.0.2, and nf-core/rnaseq 3.26.0 on a two-node test cluster.
+  - rnaseq: `preflight` pulls every image `nextflow inspect` lists, 45 of them, including
+    those of processes the run will not use (Sentieon, Parabricks). That took most of
+    an hour and a quarter.
+  - The dry run reaches 27 tasks of rnaseq. Stub outputs are empty files, so the
+    pipeline drops every sample after trimming, and the processes after that are
+    reported as not reached.
 - A container set in configuration is taken from the dry run, where container engines
   are off. A configuration that chooses the image by `workflow.containerEngine` would be
   resolved for no engine.
 - Singularity (as opposed to Apptainer) follows the same code path but has not been run.
 - Image pulls from private registries have not been tested.
-- A retry is recognised by task name. Two tasks with the same name could be confused.
+- A retry is matched to the attempt it replaced through Nextflow's log, which names the
+  retried attempt and then the new one. When two tasks with the same name are retried at
+  the same moment, they are paired in the order the log gives, which could be wrong. Logs
+  without these lines (older Nextflow) fall back to the task name.
 - `explain` reads what the log and accounting still hold. If `sacct` has purged a job, it
   says so.
 - `explain` output is not redacted. A `-bundle` is, by pattern, which cannot find every
@@ -38,4 +48,5 @@ title: Limitations
 - `usage` sizes requests from the runs you give it. Inputs larger than any measured need
   more. Slurm's memory peak is sampled, and its CPU time includes only what the job's
   processes reported.
-- The Bioconda recipe is built in CI but not yet submitted to Bioconda.
+- The Bioconda recipe, Spack package and EasyBuild easyconfig are built in CI but not yet
+  submitted to Bioconda, Spack or EasyBuild.

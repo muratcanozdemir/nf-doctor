@@ -1,0 +1,304 @@
+package preflight
+
+import (
+	"fmt"
+	"os/user"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/muratcanozdemir/nf-doctor/internal/command"
+)
+
+// DefaultQueueSize is how many jobs Nextflow's grid executors keep queued or
+// running at once unless executor.queueSize says otherwise.
+const DefaultQueueSize = 100
+
+// jobLimit is one limit on how many of the user's jobs Slurm takes at once.
+type jobLimit struct {
+	submit bool   // limits queued and running jobs; otherwise running ones
+	max    int    // the limit
+	used   int    // jobs counting against it now
+	about  string // which limit, for the report
+}
+
+func (l jobLimit) left() int { return max(0, l.max-l.used) }
+
+func (l jobLimit) String() string {
+	return fmt.Sprintf("%s: %d, %d in use", l.about, l.max, l.used)
+}
+
+// assocRecord is one association from `scontrol show assoc_mgr flags=assoc`.
+type assocRecord struct {
+	account, user, partition, lineage string
+	isDefault                         bool
+	limits                            map[string]string // GrpJobs -> "4(0)"
+}
+
+var assocField = regexp.MustCompile(`(\w+)=(\S*)`)
+
+func parseAssocMgr(out string) []assocRecord {
+	var records []assocRecord
+	for line := range strings.SplitSeq(out, "\n") {
+		if strings.HasPrefix(line, "ClusterName=") {
+			records = append(records, assocRecord{limits: map[string]string{}})
+		}
+		if len(records) == 0 {
+			continue
+		}
+		r := &records[len(records)-1]
+		for _, m := range assocField.FindAllStringSubmatch(line, -1) {
+			switch key, value := m[1], m[2]; key {
+			case "Account":
+				r.account = value
+			case "UserName":
+				r.user, _, _ = strings.Cut(value, "(") // alice(1002)
+			case "Partition":
+				r.partition = value
+			case "Lineage":
+				r.lineage = value
+			case "DefAssoc":
+				r.isDefault = value == "Yes"
+			case "GrpJobs", "GrpSubmitJobs", "MaxJobs", "MaxSubmitJobs":
+				r.limits[key] = value
+			}
+		}
+	}
+	return records
+}
+
+// limitValue reads "5(2)": limit 5, 2 in use. "N(0)" and "" are no limit.
+func limitValue(s string) (limit, used int, ok bool) {
+	v, rest, _ := strings.Cut(s, "(")
+	limit, err := strconv.Atoi(v)
+	if err != nil {
+		return 0, 0, false
+	}
+	used, _ = strconv.Atoi(strings.TrimSuffix(rest, ")"))
+	return limit, used, true
+}
+
+// assocLimits are the job-count limits of the user's association in the
+// account, and the group limits of the accounts above it, which their other
+// users share.
+func assocLimits(records []assocRecord, me, account string) ([]jobLimit, string) {
+	var mine *assocRecord
+	for i, r := range records {
+		if r.user != me || r.partition != "" {
+			continue
+		}
+		if (account != "" && r.account == account) || (account == "" && r.isDefault) {
+			mine = &records[i]
+		}
+	}
+	if mine == nil {
+		return nil, ""
+	}
+	var limits []jobLimit
+	add := func(r assocRecord, key string, submit bool, about string) {
+		if limit, used, ok := limitValue(r.limits[key]); ok {
+			limits = append(limits, jobLimit{submit, limit, used, about})
+		}
+	}
+	who := fmt.Sprintf("%s in account %s", me, mine.account)
+	add(*mine, "MaxSubmitJobs", true, "MaxSubmitJobs of "+who)
+	add(*mine, "GrpSubmitJobs", true, "GrpSubmitJobs of "+who)
+	add(*mine, "MaxJobs", false, "MaxJobs of "+who)
+	add(*mine, "GrpJobs", false, "GrpJobs of "+who)
+	for _, r := range records {
+		// Accounts above the user's association: their lineage is a prefix of it.
+		if r.user != "" || r.partition != "" || r.lineage == "" || !strings.HasPrefix(mine.lineage, r.lineage) {
+			continue
+		}
+		add(r, "GrpSubmitJobs", true, "GrpSubmitJobs of account "+r.account+", shared by its users")
+		add(r, "GrpJobs", false, "GrpJobs of account "+r.account+", shared by its users")
+	}
+	return limits, mine.account
+}
+
+// qosLimits are the job-count limits of a QOS. Jobs in use are counted from
+// squeue, which shows only the user's own jobs where PrivateData hides others.
+func qosLimits(qos, me, account string, run command.Runner) []jobLimit {
+	out, err := run(30*time.Second, "sacctmgr", "--noheader", "--parsable2", "show", "qos", "where", "name="+qos,
+		"format=MaxJobsPU,MaxSubmitPU,MaxJobsPA,MaxSubmitPA,GrpJobs,GrpSubmit")
+	if err != nil {
+		return nil
+	}
+	f := strings.Split(strings.TrimSpace(firstLine(out)), "|")
+	if len(f) != 6 {
+		return nil
+	}
+	queue, _ := run(30*time.Second, "squeue", "--noheader", "--qos="+qos, "--format=%u|%a|%t")
+	var userAll, userRun, acctAll, acctRun, all, running int
+	for line := range strings.SplitSeq(queue, "\n") {
+		p := strings.Split(strings.TrimSpace(line), "|")
+		if len(p) != 3 {
+			continue
+		}
+		isRun := p[2] == "R" || p[2] == "CG"
+		all++
+		if isRun {
+			running++
+		}
+		if p[0] == me {
+			userAll++
+			if isRun {
+				userRun++
+			}
+		}
+		if p[1] == account {
+			acctAll++
+			if isRun {
+				acctRun++
+			}
+		}
+	}
+	var limits []jobLimit
+	for i, l := range []struct {
+		submit bool
+		used   int
+		about  string
+	}{
+		{false, userRun, "MaxJobsPerUser of QOS " + qos},
+		{true, userAll, "MaxSubmitJobsPerUser of QOS " + qos},
+		{false, acctRun, "MaxJobsPerAccount of QOS " + qos},
+		{true, acctAll, "MaxSubmitJobsPerAccount of QOS " + qos},
+		{false, running, "GrpJobs of QOS " + qos + ", shared by its users"},
+		{true, all, "GrpSubmitJobs of QOS " + qos + ", shared by its users"},
+	} {
+		if n, err := strconv.Atoi(f[i]); err == nil {
+			limits = append(limits, jobLimit{l.submit, n, l.used, l.about})
+		}
+	}
+	return limits
+}
+
+func firstLine(s string) string {
+	line, _, _ := strings.Cut(s, "\n")
+	return line
+}
+
+// queueSize is how many jobs Nextflow keeps queued at once in this pipeline.
+func queueSize(config map[string]string) (int, string) {
+	for _, key := range []string{"executor.$slurm.queueSize", "executor.queueSize"} {
+		if n, err := strconv.Atoi(config[key]); err == nil && n > 0 {
+			return n, key + " = " + config[key]
+		}
+	}
+	return DefaultQueueSize, fmt.Sprintf("Nextflow's default executor.queueSize of %d", DefaultQueueSize)
+}
+
+// checkJobLimits compares the jobs Nextflow will queue at once with what Slurm
+// takes from the user. Past a submit limit sbatch refuses the job, and the run
+// stops; past a run limit, jobs wait. tasks is the dry run's number of tasks,
+// 0 if unknown.
+func checkJobLimits(o Options, config map[string]string, tasks int, run command.Runner, report func(string, string)) {
+	enforce, err := run(30*time.Second, "scontrol", "show", "config")
+	if err != nil {
+		report("SKIP", "could not read Slurm's configuration: "+command.OneLine(enforce, err))
+		return
+	}
+	if !strings.Contains(configValue(enforce, "AccountingStorageEnforce"), "limits") {
+		report("OK", "Slurm does not enforce job-count limits here (AccountingStorageEnforce)")
+		return
+	}
+	u, err := user.Current()
+	if err != nil {
+		report("SKIP", "could not tell who you are: "+err.Error())
+		return
+	}
+	args := []string{"show", "assoc_mgr", "users=" + u.Username, "flags=assoc"}
+	out, err := run(30*time.Second, "scontrol", args...)
+	if err != nil {
+		report("SKIP", "could not read your association's limits: "+command.OneLine(out, err))
+		return
+	}
+	limits, account := assocLimits(parseAssocMgr(out), u.Username, o.Account)
+	qos := o.QOS
+	if qos == "" {
+		qos = defaultQOS(u.Username, account, run)
+	}
+	if qos != "" {
+		limits = append(limits, qosLimits(qos, u.Username, account, run)...)
+	}
+
+	size, sizeFrom := queueSize(config)
+	want, wantFrom := size, sizeFrom
+	if tasks > 0 && tasks < size {
+		want, wantFrom = tasks, fmt.Sprintf("the pipeline has %d tasks in the dry run", tasks)
+	}
+	tightest := func(submit bool) (jobLimit, bool) {
+		var best jobLimit
+		found := false
+		for _, l := range limits {
+			if l.submit == submit && (!found || l.left() < best.left()) {
+				best, found = l, true
+			}
+		}
+		return best, found
+	}
+	sub, hasSub := tightest(true)
+	runL, hasRun := tightest(false)
+	switch {
+	case hasSub && want > sub.left() && tasks > 0:
+		report("FAIL", fmt.Sprintf("Slurm takes %d more queued jobs from you (%s), but Nextflow queues up to %d at once (%s; %s): "+
+			"sbatch refuses the rest and the run stops. Set executor.queueSize = %d, or less if you run other pipelines at the same time",
+			sub.left(), sub, want, sizeFrom, wantFrom, max(1, sub.left())))
+	case hasSub && want > sub.left():
+		report("WARN", fmt.Sprintf("Slurm takes %d more queued jobs from you (%s), but Nextflow queues up to %d at once (%s): "+
+			"once that many tasks are ready, sbatch refuses the rest and the run stops. Set executor.queueSize = %d",
+			sub.left(), sub, want, sizeFrom, max(1, sub.left())))
+	case hasSub:
+		report("OK", fmt.Sprintf("Slurm takes %d more queued jobs from you (%s); Nextflow queues up to %d (%s)", sub.left(), sub, want, wantFrom))
+	}
+	switch {
+	case hasRun && want > runL.left():
+		report("INFO", fmt.Sprintf("at most %d more of your jobs run at once (%s); the rest wait in the queue", runL.left(), runL))
+	case !hasSub && !hasRun:
+		report("OK", "no job-count limits apply to you"+qosNote(qos))
+	}
+}
+
+func qosNote(qos string) string {
+	if qos == "" {
+		return ""
+	}
+	return " or QOS " + qos
+}
+
+// configValue reads one setting from `scontrol show config`.
+func configValue(out, key string) string {
+	for line := range strings.SplitSeq(out, "\n") {
+		if k, v, found := strings.Cut(line, "="); found && strings.TrimSpace(k) == key {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+// defaultQOS is the QOS a job gets without --qos: the association's default.
+func defaultQOS(me, account string, run command.Runner) string {
+	args := []string{"--noheader", "--parsable2", "show", "assoc", "where", "users=" + me}
+	if account != "" {
+		args = append(args, "accounts="+account)
+	}
+	out, err := run(30*time.Second, "sacctmgr", append(args, "format=Partition,DefaultQOS,QOS")...)
+	if err != nil {
+		return ""
+	}
+	for line := range strings.SplitSeq(out, "\n") {
+		f := strings.Split(strings.TrimSpace(line), "|")
+		if len(f) != 3 || f[0] != "" {
+			continue
+		}
+		if f[1] != "" {
+			return f[1]
+		}
+		// Without a default, a single allowed QOS is the one used.
+		if list := strings.Split(f[2], ","); len(list) == 1 && list[0] != "" {
+			return list[0]
+		}
+	}
+	return ""
+}

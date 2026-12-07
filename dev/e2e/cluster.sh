@@ -55,7 +55,7 @@ tasks)
   # Independent runs, three at a time: each is mostly Nextflow starting and waiting.
   printf "process.array=2\n" > array.config
   printf "process.executor='local'\n" > local.config
-  for w in oom bad noexec exit3 slow timeout big killed full flaky stubborn many cascade; do together 3 task "$w"; done
+  for w in oom bad noexec exit3 slow timeout big killed full flaky stubborn many same cascade; do together 3 task "$w"; done
   together 3 nf array main.nf --w array -c array.config
   together 3 nf local main.nf --w ok -c local.config
   wait
@@ -74,6 +74,7 @@ tasks)
   expect "disk full"              1 'filesystem filled up' -- explain full
   expect "recovered by retry"     0 'succeeded on retry' -- explain flaky
   expect "retries exhausted"      1 'script exited 1' '!succeeded on retry' -- explain stubborn
+  expect "same name, retried"     1 'SAME failed 2 times this way' 'SAME \(same\) \(job [0-9]+\) failed, then succeeded on retry' -- explain same
   expect "several failures"       1 'MANY \(2\)' 'MANY \(3\)' '!MANY \(1\) \(job' -- explain many
   expect "success"                0 'No failed Slurm jobs' -- explain first
   expect "all cached"             0 'all 1 tasks were cached' -- explain cached
@@ -107,7 +108,7 @@ tasks)
   sed 's/jobId: [0-9]*;/jobId: 1;/' exit3.log > stale.log
   expect "reused job ID"          2 'another run' -- explain stale
   # Without logs, from accounting: alice sees only her own jobs here, and is told so.
-  expect "usage: site"            0 'alice +MANY' 'By user:' "Every job found is alice's" -- nf-doctor usage -site -since now-1days
+  expect "usage: site"            0 'alice +MANY' 'By user, and by the work directory' '^ +/shared/alice/e2e.*/work +[0-9]+ ' "Every job found is alice's" -- nf-doctor usage -site -since now-1days
   expect "usage: site, one user"  0 'alice +MANY' "!Every job found" -- nf-doctor usage -site -since now-1days -user alice
   echo "Nextflow runs:"; sed 's/^/  /' times.txt
   ;;
@@ -215,6 +216,18 @@ examples)
   printf "process HELLO { container 'ubuntu:24.04'; script: 'echo hello' }\nworkflow { HELLO() }\n" > main.nf
   expect "example: launch"   0 'scheduler accepts' 'HELLO' -- ./launch.sh "$D/ex-work" main.nf
   expect "launch is gated"   1 'is the work directory shared' '!executor >' -- ./launch.sh "$HOME" main.nf
+  ;;
+
+joblimits)
+  # Run by ../e2e.sh while alice may queue 2 jobs (MaxSubmitJobs=2).
+  rm -rf jl; mkdir jl; cp main.nf jl/; cd jl || exit 1
+  printf "process.executor='slurm'\n" > nextflow.config
+  echo "w: many" > many.yml
+  expect "job limits: submit limit" 1 'Slurm takes 2 more queued jobs from you \(MaxSubmitJobs of alice' 'the pipeline has 3 tasks' 'Set executor.queueSize = 2' \
+                                      -- preflight -pipeline main.nf -partition main -params-file many.yml
+  echo "executor.queueSize = 2" >> nextflow.config
+  expect "job limits: queue size"  0 'OK    Slurm takes 2 more queued jobs' -- preflight -pipeline main.nf -partition main -params-file many.yml
+  cd "$D" || exit 1
   ;;
 
 unavailable)

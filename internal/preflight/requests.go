@@ -18,6 +18,9 @@ import (
 //go:embed dryrun.config
 var dryRunConfig string
 
+//go:embed dryrun-shell.sh
+var dryRunShell string
+
 // request is what Nextflow would submit for one process, as resolved by a dry run.
 type request struct {
 	cpus           int
@@ -33,6 +36,7 @@ type dryRun struct {
 	noStub     []string             // processes whose request was resolved but which have no stub
 	containers map[string]string    // by process name, as the dry run resolved them
 	unreached  []string             // processes defined in the run that never created a task
+	tasks      int                  // tasks created, counting each once
 	startErr   string               // why the pipeline did not start, if it did not
 	stopErr    string               // why it stopped early, if it did after some tasks
 }
@@ -51,8 +55,8 @@ func nxfOpts() string {
 }
 
 // dryRunReplacer fills in dryrun.config's placeholders.
-func dryRunReplacer(trace string, attempts int) *strings.Replacer {
-	return strings.NewReplacer("TRACE_FILE", trace, "ATTEMPTS", strconv.Itoa(max(1, attempts)))
+func dryRunReplacer(trace, shell string, attempts int) *strings.Replacer {
+	return strings.NewReplacer("TRACE_FILE", trace, "SHELL_FILE", shell, "ATTEMPTS", strconv.Itoa(max(1, attempts)))
 }
 
 // runDryRun runs the pipeline with -stub-run, locally, with publishing and
@@ -61,7 +65,11 @@ func runDryRun(o Options, dir string, run command.Runner) (dryRun, error) {
 	var d dryRun
 	trace := filepath.Join(dir, "trace.tsv")
 	config := filepath.Join(dir, "dryrun.config")
-	if err := os.WriteFile(config, []byte(dryRunReplacer(trace, o.Attempts).Replace(dryRunConfig)), 0o600); err != nil {
+	shell := filepath.Join(dir, "dryrun-shell.sh")
+	if err := os.WriteFile(shell, []byte(dryRunShell), 0o600); err != nil {
+		return d, err
+	}
+	if err := os.WriteFile(config, []byte(dryRunReplacer(trace, shell, o.Attempts).Replace(dryRunConfig)), 0o600); err != nil {
 		return d, err
 	}
 	log := filepath.Join(dir, "nextflow.log")
@@ -96,6 +104,7 @@ func runDryRun(o Options, dir string, run command.Runner) (dryRun, error) {
 	if err != nil {
 		return d, err
 	}
+	d.tasks = countTasks(string(data))
 	// Failed tasks are ignored, so a failed run means the pipeline itself
 	// stopped: its parameters, inputs or code.
 	if runErr != nil {
@@ -140,6 +149,17 @@ func definedProcesses(log string) []string {
 
 // parseTrace reads the dry run's trace: process, tag, attempt, cpus, memory, time,
 // queue, container.
+// countTasks counts the trace's first attempts: one per task.
+func countTasks(trace string) int {
+	n := 0
+	for line := range strings.SplitSeq(trace, "\n") {
+		if f := strings.Split(line, "\t"); len(f) == 8 && f[2] == "1" {
+			n++
+		}
+	}
+	return n
+}
+
 func parseTrace(text string) (map[string][]request, []string, map[string]string, error) {
 	requests := map[string][]request{}
 	noStub := map[string]bool{}

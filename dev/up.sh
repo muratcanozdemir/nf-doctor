@@ -24,7 +24,7 @@ for i in 1 2; do
   until ssh -q -i "$WORK/id_ed25519" -p 221$i -o StrictHostKeyChecking=no \
     -o UserKnownHostsFile=/dev/null -o ConnectTimeout=2 ansible@127.0.0.1 true; do sleep 1; done
 done
-ANSIBLE_ROLES_PATH="$INFRA/roles" uvx --python 3.13 --from ansible-core==2.22.1 \
+ANSIBLE_ROLES_PATH="$INFRA/roles" uvx --python 3.13 --with-requirements "$HERE/requirements.txt" --from ansible-core \
   ansible-playbook -i "$HERE/inventory.yml" "$HERE/site.yml" \
     -e @"$INFRA/group_vars/all.yml" -e @"$HERE/vars.yml"
 docker exec nfd-node1 su - alice -c 'sinfo -N -l'

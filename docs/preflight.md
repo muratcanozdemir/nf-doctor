@@ -44,6 +44,25 @@ pending reason before cancelling it. A per-job limit or an invalid account or QO
 `FAIL`, since every task asking for as much would wait too. Anything else, such as a busy
 partition, is a `SKIP` with the reason.
 
+**Job limits.** Nextflow keeps up to `executor.queueSize` jobs queued at once (100 by
+default). Slurm may take fewer from you: `MaxSubmitJobs` and `GrpSubmitJobs` of your
+association and the accounts above it, and the per-user, per-account and group limits of
+the QOS (`-qos`, or your default). Past such a limit `sbatch` refuses the job, and the run
+stops:
+
+```
+FAIL  Slurm takes 5 more queued jobs from you (MaxSubmitJobs of alice in account lab: 5,
+      0 in use), but Nextflow queues up to 24 at once (Nextflow's default
+      executor.queueSize of 100; the pipeline has 24 tasks in the dry run): sbatch refuses
+      the rest and the run stops. Set executor.queueSize = 5, or less if you run other
+      pipelines at the same time
+```
+
+With `-pipeline` this is a `FAIL` when the dry run has more tasks than Slurm takes, and
+`OK` when it has fewer; without, a `WARN`. Limits on running jobs (`MaxJobs`, `GrpJobs`,
+`MaxJobsPerUser`) only make jobs wait, and are reported as `INFO`. Only checked where
+Slurm enforces limits (`AccountingStorageEnforce` includes `limits`).
+
 **Pipeline** (with `-pipeline`):
 
 - Known Nextflow bugs that your configuration would trigger.
@@ -68,7 +87,8 @@ partition, is a `SKIP` with the reason.
 - Every container is found in the cache or pulled on this host, which is where Nextflow
   pulls them. Test pulls are discarded. Containers come from `nextflow inspect`, which
   reads only the pipeline's scripts, and from the dry run for containers set only in
-  configuration.
+  configuration. A name without a registry gets `apptainer.registry` (or
+  `singularity.registry`) in front, as Nextflow does: nf-core sets it to `quay.io`.
 - On a compute node, each image must run `/bin/bash`, which Nextflow uses to start tasks.
   Configured `runOptions` apply.
 
@@ -89,8 +109,9 @@ process requests (from a dry run with stubs; nothing is submitted)
 
 The dry run is kept apart from your run:
 
-- Every task runs locally, as its stub. A process without a stub is not run: `/bin/true`
-  stands in for its script.
+- Every task runs locally, as its stub. A process without a stub is not run: it succeeds
+  without creating its files. Only what Nextflow adds to capture `env()` and `eval()`
+  outputs runs.
 - Inputs are linked, not copied, whatever the pipeline's `stageInMode`. Remote inputs,
   such as `https://` URLs, are still downloaded: Nextflow stages them on the launch host
   before any task runs.
@@ -98,6 +119,9 @@ The dry run is kept apart from your run:
   to a temporary directory inside `-work`, which is removed afterwards.
 - Nextflow's history and cache go to that directory too, so `-resume` and `nextflow log`
   in the launch directory are not affected.
+- The tools are not there, as containers are off. A command that is not found prints
+  `0.0.0` instead of failing, so that `eval()` outputs, with which nf-core modules report
+  tool versions, do not stop the run.
 - Each task fails on purpose until its last attempt (`-attempts`), so the pipeline's
   own retry escalation is computed.
 - It is sized for a shared login node: one stub runs at a time, and Nextflow's Java gets

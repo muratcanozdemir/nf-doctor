@@ -1,0 +1,43 @@
+# Every dependency Dependabot can update. Not covered, and updated by hand: Nextflow and
+# Apptainer in dev/extras.sh, the mlops-demo commit in .github/workflows/e2e.yml, the
+# golangci-lint and GoReleaser versions in the Makefile and the workflows, and Spack's
+# version in the spack job of .github/workflows/ci.yml.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+    # The cluster suite uses actions too; the label runs it.
+    labels: [dependencies, e2e]
+    commit-message:
+      prefix: ci
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: fix
+      prefix-development: chore
+  - package-ecosystem: docker
+    directory: /packaging/bioconda
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+  - package-ecosystem: pip
+    directory: /dev
+    schedule:
+      interval: weekly
+    labels: [dependencies, e2e]
+    commit-message:
+      prefix: test
+  - package-ecosystem: pip
+    directory: /packaging/easybuild
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci

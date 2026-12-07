@@ -185,9 +185,7 @@ func Analyze(logPath string, run command.Runner) (*Report, error) {
 			ok = append(ok, a)
 		case failed:
 			f := finding{a, e, cause}
-			if log.retried[a.name] && slices.ContainsFunc(attempts[i+1:], func(later attempt) bool {
-				return later.name == a.name && later.state == "COMPLETED"
-			}) {
+			if recoveredByRetry(log, attempts, i) {
 				recovered = append(recovered, f)
 				continue
 			}
@@ -442,4 +440,35 @@ func nextflowTime(s int) string {
 		return fmt.Sprintf("%dh", s/3600)
 	}
 	return fmt.Sprintf("%dm", s/60)
+}
+
+// recoveredByRetry reports whether a failed attempt was retried until a retry
+// completed. It follows the attempt's own retries through the log; a log
+// without them, from a Nextflow that does not name the retried attempt, falls
+// back to any later attempt of the same name.
+func recoveredByRetry(log runLog, attempts []attempt, i int) bool {
+	a := attempts[i]
+	if len(log.retriedHash) == 0 {
+		return log.retried[a.name] && slices.ContainsFunc(attempts[i+1:], func(later attempt) bool {
+			return later.name == a.name && later.state == "COMPLETED"
+		})
+	}
+	state := map[string]string{}
+	for _, b := range attempts {
+		if h := shortHash(b.task.workDir); h != "" {
+			state[h] = b.state
+		}
+	}
+	h := shortHash(a.task.workDir)
+	for seen := 0; log.retriedHash[h] && seen < len(attempts); seen++ {
+		next, ok := log.nextAttempt[h]
+		if !ok {
+			return false
+		}
+		if state[next] == "COMPLETED" {
+			return true
+		}
+		h = next
+	}
+	return false
 }
