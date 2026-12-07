@@ -1,0 +1,2 @@
+# Ansible for dev/up.sh, which builds the test cluster. Dependabot updates it.
+ansible-core==2.22.1

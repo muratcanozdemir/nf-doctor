@@ -26,6 +26,24 @@ fix: explain counts a job pending under squeue that sacct does not know
 END_COMMIT_OVERRIDE
 ```
 
+## Dependencies
+
+Dependabot (`.github/dependabot.yml`) opens weekly pull requests for the GitHub Actions
+(all in one), Go modules, the image the Bioconda recipe is built in
+(`packaging/bioconda/Dockerfile`), Ansible for the test cluster (`dev/requirements.txt`)
+and EasyBuild for CI (`packaging/easybuild/requirements.txt`). Those that change the test
+cluster are labelled `e2e`, which runs the suite.
+
+Dependabot cannot update these; update them by hand:
+
+| What | Where |
+|---|---|
+| Nextflow, Apptainer (with their checksums) | `dev/extras.sh` |
+| The mlops-demo commit the cluster is built from | `.github/workflows/e2e.yml` |
+| golangci-lint, GoReleaser | `Makefile`, `.github/workflows/ci.yml`, `.github/workflows/release.yml` |
+| Spack | the `spack` job in `.github/workflows/ci.yml` |
+| Versions and checksums of the packages offered elsewhere | `packaging/` |
+
 ## Releases
 
 Merging the release pull request runs the `release` workflow:
@@ -86,7 +104,9 @@ publishing binaries. It checks out mlops-demo at a fixed commit; update that com
 The `ci` workflow also builds Python wheels from the snapshot binaries with
 `packaging/wheel/build.py` (standard library only), installs one with pip and runs it; the
 release workflow attaches wheels to each release. It also builds the Bioconda recipe in `packaging/bioconda` from the
-checked-out source, with conda-build in the `condaforge/miniforge3` image.
+checked-out source, with conda-build in the `condaforge/miniforge3` image, and installs
+the Spack package (`packaging/spack`) and the EasyBuild easyconfig (`packaging/easybuild`),
+which build the released source they name.
 
 The containers print `cgroup.procs ... Device or resource busy` from slurmstepd in job
 output. This looks like an artifact of running Slurm in a container.

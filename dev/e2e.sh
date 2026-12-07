@@ -52,6 +52,10 @@ root sh -c 'until [ "$(sinfo -h -p main -t idle -o %D)" = 2 ]; do sleep 2; done'
 
 echo "==> preflight"; phase preflight
 echo "==> preflight: process requests"; phase requests
+echo "==> preflight: job limits"
+root sacctmgr -i modify user alice set MaxSubmitJobs=2 >/dev/null
+phase joblimits
+root sacctmgr -i modify user alice set MaxSubmitJobs=-1 >/dev/null
 echo "==> examples"
 tar -C "$ROOT" -c examples | docker exec -i $HEAD su - alice -c 'tar -C /shared/alice/e2e -x'
 phase examples
