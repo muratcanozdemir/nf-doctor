@@ -11,6 +11,16 @@ func TestCacheName(t *testing.T) {
 	for image, want := range map[string]string{
 		"alpine:3.20": "alpine-3.20.img",
 		"docker://quay.io/biocontainers/does-not-exist:0.0": "quay.io-biocontainers-does-not-exist-0.0.img",
+		// From nf-core/rnaseq 3.26.0 on the test cluster.
+		"https://depot.galaxyproject.org/singularity/gffread:0.12.7--hdcf5f25_4":                   "depot.galaxyproject.org-singularity-gffread-0.12.7--hdcf5f25_4.img",
+		"https://depot.galaxyproject.org/singularity/bioconductor-tximeta%3A1.20.1--r43hdfd78af_0": "depot.galaxyproject.org-singularity-bioconductor-tximeta%3A1.20.1--r43hdfd78af_0.img",
+		// SingularityCache.simpleName's other rules: .sif keeps its extension, and
+		// a name.sif:tag reference becomes name-tag.sif; anything else gets .img,
+		// even when it already ends in .img.
+		"oras://ghcr.io/org/tool.sif:1.0":     "ghcr.io-org-tool-1.0.sif",
+		"https://example.org/images/tool.sif": "example.org-images-tool.sif",
+		"https://example.org/images/tool.img": "example.org-images-tool.img.img",
+		"ubuntu":                              "ubuntu.img",
 	} {
 		if got := cacheName(image); got != want {
 			t.Errorf("%s: got %s", image, got)
