@@ -117,7 +117,7 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 		if d.startErr == "" {
 			inputs = writeInputs(dir, report)
 		}
-		images := withConfigContainers(info, d)
+		images := withConfigContainers(info, d, info.setting("registry"))
 		fmt.Fprintf(w, "images (pulled on %s, as Nextflow does)\n", host)
 		if len(images) == 0 {
 			report("INFO", "the pipeline uses no containers")
@@ -263,13 +263,17 @@ func probeCache(dir string) string {
 // withConfigContainers adds the containers that only the configuration sets.
 // nextflow inspect does not see those; the dry run does, but with container
 // engines off, so for processes inspect found it is the better source: nf-core
-// modules choose their image by container engine.
-func withConfigContainers(info pipelineInfo, d dryRun) []string {
+// modules choose their image by container engine. Names are given the
+// registry as Nextflow gives them.
+func withConfigContainers(info pipelineInfo, d dryRun, registry string) []string {
 	images := slices.Clone(info.images)
 	for process, image := range d.containers {
 		if !info.inspected[simpleName(process)] {
 			images = append(images, image)
 		}
+	}
+	for i := range images {
+		images[i] = withRegistry(images[i], registry)
 	}
 	slices.Sort(images)
 	return slices.Compact(images)

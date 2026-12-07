@@ -19,9 +19,14 @@ title: Limitations
 - `explain` suggests memory from Slurm's samples, taken every 30 seconds by default, so a
   short spike may go unmeasured; it then doubles the request.
 - One compute node per partition is probed. Other nodes may differ.
-- `-pipeline` has been run against one nf-core pipeline, nf-core/demo 1.0.2 with its `test`
-  profile: three images pulled and run, three processes' requests checked, and one
-  module (SEQTK_TRIM) found without a stub. Larger pipelines have not been tried.
+- `-pipeline` has been run against two nf-core pipelines with their `test` profiles:
+  nf-core/demo 1.0.2, and nf-core/rnaseq 3.26.0 on a two-node test cluster.
+  - rnaseq: `preflight` pulls every image `nextflow inspect` lists, 45 of them, including
+    those of processes the run will not use (Sentieon, Parabricks). That took most of
+    an hour and a quarter.
+  - The dry run reaches 27 tasks of rnaseq. Stub outputs are empty files, so the
+    pipeline drops every sample after trimming, and the processes after that are
+    reported as not reached.
 - A container set in configuration is taken from the dry run, where container engines
   are off. A configuration that chooses the image by `workflow.containerEngine` would be
   resolved for no engine.

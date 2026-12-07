@@ -166,6 +166,23 @@ func cacheName(image string) string {
 	return name
 }
 
+var imageURL = regexp.MustCompile(`^[^/:. ]+://`)
+
+// withRegistry puts apptainer.registry (or singularity.registry) in front of
+// an image name that names no registry, as Nextflow does: nf-core sets it to
+// quay.io, where biocontainers/fastqc:0.12.1 is; Docker Hub does not have it.
+// A name names a registry when its first part has a "." or ":", as in
+// quay.io/biocontainers/fastqc or localhost:5000/tool.
+func withRegistry(image, registry string) string {
+	if registry == "" || filepath.IsAbs(image) || imageURL.MatchString(image) {
+		return image
+	}
+	if first, _, found := strings.Cut(image, "/"); found && strings.ContainsAny(first, ".:") {
+		return image
+	}
+	return strings.TrimSuffix(registry, "/") + "/" + image
+}
+
 // checkImages does what Nextflow does before submitting tasks: find each image
 // in the cache, or pull it on this host. It returns the usable image files
 // so the probe can run them on a compute node.

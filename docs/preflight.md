@@ -87,7 +87,8 @@ Slurm enforces limits (`AccountingStorageEnforce` includes `limits`).
 - Every container is found in the cache or pulled on this host, which is where Nextflow
   pulls them. Test pulls are discarded. Containers come from `nextflow inspect`, which
   reads only the pipeline's scripts, and from the dry run for containers set only in
-  configuration.
+  configuration. A name without a registry gets `apptainer.registry` (or
+  `singularity.registry`) in front, as Nextflow does: nf-core sets it to `quay.io`.
 - On a compute node, each image must run `/bin/bash`, which Nextflow uses to start tasks.
   Configured `runOptions` apply.
 
@@ -117,6 +118,9 @@ The dry run is kept apart from your run:
   to a temporary directory inside `-work`, which is removed afterwards.
 - Nextflow's history and cache go to that directory too, so `-resume` and `nextflow log`
   in the launch directory are not affected.
+- The tools are not there, as containers are off. A command that is not found prints
+  `0.0.0` instead of failing, so that `eval()` outputs, with which nf-core modules report
+  tool versions, do not stop the run.
 - Each task fails on purpose until its last attempt (`-attempts`), so the pipeline's
   own retry escalation is computed.
 - It is sized for a shared login node: one stub runs at a time, and Nextflow's Java gets
