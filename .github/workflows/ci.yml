@@ -83,11 +83,13 @@ jobs:
         run: |
           sudo apt-get install -y -qq lmod >/dev/null
           python3 -m venv .work/eb
-          .work/eb/bin/pip install -q -r packaging/easybuild/requirements.txt
+          # eb looks on PATH for a python that can import EasyBuild.
+          . .work/eb/bin/activate
+          pip install -q -r packaging/easybuild/requirements.txt
           . /usr/share/lmod/lmod/init/bash
           export EASYBUILD_PREFIX="$PWD/.work/easybuild" EASYBUILD_MODULES_TOOL=Lmod
           ec=$(ls packaging/easybuild/nf-doctor-*.eb)
-          .work/eb/bin/eb "$ec" --robot
+          eb "$ec" --robot
           module use "$EASYBUILD_PREFIX/modules/all"
           module load nf-doctor
           version=${ec##*/nf-doctor-}
