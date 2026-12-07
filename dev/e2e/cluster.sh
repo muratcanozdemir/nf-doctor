@@ -227,6 +227,11 @@ joblimits)
                                       -- preflight -pipeline main.nf -partition main -params-file many.yml
   echo "executor.queueSize = 2" >> nextflow.config
   expect "job limits: queue size"  0 'OK    Slurm takes 2 more queued jobs' -- preflight -pipeline main.nf -partition main -params-file many.yml
+  # Both slots taken by held jobs: no queue size helps.
+  sbatch --hold -p main --wrap true -o /dev/null >/dev/null; sbatch --hold -p main --wrap true -o /dev/null >/dev/null
+  expect "job limits: at the limit" 1 'FAIL  Slurm takes no more queued jobs from you \(MaxSubmitJobs of alice in account lab: 2, 2 in use\)' \
+                                      '!queueSize = ' -- preflight -pipeline main.nf -partition main -params-file many.yml
+  scancel --me
   cd "$D" || exit 1
   ;;
 
