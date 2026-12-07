@@ -38,8 +38,10 @@ done
 
 echo "==> explain: task failures"; phase tasks
 # An admin sees every user's jobs.
-if root nf-doctor usage -site -since now-1days | grep -qE '^alice +MANY'; then echo "ok    usage: site, as root"
-else echo "FAIL  usage: site, as root"; root nf-doctor usage -site -since now-1days; fails=1; fi
+# Captured first: with pipefail, grep -q leaving early would fail the pipe (SIGPIPE).
+site=$(root nf-doctor usage -site -since now-1days 2>&1) || true
+if grep -qE '^alice +MANY' <<<"$site"; then echo "ok    usage: site, as root"
+else echo "FAIL  usage: site, as root"; echo "$site"; fails=1; fi
 echo "==> explain: node failure"
 phase nodefail-start
 docker pause nfd-node2 >/dev/null
