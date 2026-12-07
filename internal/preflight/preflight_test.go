@@ -46,3 +46,23 @@ func TestKnownBugs(t *testing.T) {
 		}
 	}
 }
+
+func TestAssetsHint(t *testing.T) {
+	const assets = "/home/alice/.nextflow/assets"
+	own := "input /home/alice/.nextflow/assets/nf-core/rnaseq/assets/multiqc_config.yml is not readable on this node"
+	if got := assetsHint(own, assets); !strings.Contains(got, "set NXF_ASSETS") {
+		t.Error(got)
+	}
+	for _, msg := range []string{
+		"input /home/alice/reads/a.fq is not readable on this node",
+		"input /home/alice/.nextflow/assets-old/x is not readable on this node",
+		"all 3 input files of the dry run are readable",
+	} {
+		if got := assetsHint(msg, assets); got != msg {
+			t.Error(got)
+		}
+	}
+	if got := assetsHint(own, ""); got != own {
+		t.Error(got)
+	}
+}

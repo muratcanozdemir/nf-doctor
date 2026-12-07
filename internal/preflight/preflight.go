@@ -214,7 +214,7 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 		}
 		for line := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
 			if status, msg, found := strings.Cut(line, "|"); found {
-				report(status, msg)
+				report(status, assetsHint(msg, assetsDir()))
 			} else {
 				report("INFO", line)
 			}
@@ -293,4 +293,32 @@ func pendingStatus(squeue string, wait time.Duration) (string, string) {
 		return "FAIL", fmt.Sprintf("Slurm accepted the probe but will never start it here: %s. %s", reason, msg)
 	}
 	return "SKIP", fmt.Sprintf("%s; it was pending: %s", msg, reason)
+}
+
+// assetsDir is where Nextflow keeps the pipelines it pulls.
+func assetsDir() string {
+	if dir := os.Getenv("NXF_ASSETS"); dir != "" {
+		return dir
+	}
+	if home := os.Getenv("NXF_HOME"); home != "" {
+		return filepath.Join(home, "assets")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".nextflow", "assets")
+}
+
+// assetsHint explains an unreadable input that is one of the pipeline's own
+// files: tasks link them from where Nextflow pulled the pipeline, by default
+// the home directory, which compute nodes may not share.
+func assetsHint(msg, assets string) string {
+	path, found := strings.CutPrefix(msg, "input ")
+	path, isInput := strings.CutSuffix(path, " is not readable on this node")
+	if !found || !isInput || assets == "" || !strings.HasPrefix(path, filepath.Clean(assets)+"/") {
+		return msg
+	}
+	return msg + ". It is one of the pipeline's own files, which Nextflow keeps in " + assets +
+		": set NXF_ASSETS (or NXF_HOME) to a directory the compute nodes share, and Nextflow pulls it there on the next run"
 }

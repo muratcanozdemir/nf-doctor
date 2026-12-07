@@ -21,12 +21,12 @@ title: Limitations
 - One compute node per partition is probed. Other nodes may differ.
 - `-pipeline` has been run against two nf-core pipelines with their `test` profiles:
   nf-core/demo 1.0.2, and nf-core/rnaseq 3.26.0 on a two-node test cluster.
-  - rnaseq: `preflight` pulls every image `nextflow inspect` lists, 45 of them, including
-    those of processes the run will not use (Sentieon, Parabricks). That took most of
-    an hour and a quarter.
-  - The dry run reaches 27 tasks of rnaseq. Stub outputs are empty files, so the
-    pipeline drops every sample after trimming, and the processes after that are
-    reported as not reached.
+  - rnaseq: `preflight` pulls every image `nextflow inspect` lists, including those of
+    processes the run will not use (Sentieon, Parabricks). The whole check took 85
+    minutes, nearly all of it pulling.
+  - The dry run checks the requests of 14 of rnaseq's processes. Stub outputs are empty
+    files, so the pipeline drops every sample after trimming, and the other 53 processes
+    are reported as not reached.
 - A container set in configuration is taken from the dry run, where container engines
   are off. A configuration that chooses the image by `workflow.containerEngine` would be
   resolved for no engine.

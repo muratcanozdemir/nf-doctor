@@ -84,6 +84,11 @@ Slurm enforces limits (`AccountingStorageEnforce` includes `limits`).
   ```
   FAIL  input /home/alice/reads/b.fq is not readable on this node
   ```
+
+  The pipeline's own files are inputs too, such as an nf-core pipeline's MultiQC
+  configuration. Nextflow keeps pulled pipelines in `~/.nextflow/assets`; where compute
+  nodes do not share the home directory, `preflight` says to set `NXF_ASSETS` to a
+  directory they do share.
 - Every container is found in the cache or pulled on this host, which is where Nextflow
   pulls them. Test pulls are discarded. Containers come from `nextflow inspect`, which
   reads only the pipeline's scripts, and from the dry run for containers set only in
