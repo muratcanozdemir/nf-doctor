@@ -241,6 +241,10 @@ func checkJobLimits(o Options, config map[string]string, tasks int, run command.
 	sub, hasSub := tightest(true)
 	runL, hasRun := tightest(false)
 	switch {
+	case hasSub && sub.left() == 0:
+		// No queue size helps: sbatch refuses the first job.
+		report("FAIL", fmt.Sprintf("Slurm takes no more queued jobs from you (%s): sbatch refuses every job until some of "+
+			"those finish. Wait for them, or cancel the ones you do not need (squeue --me)", sub))
 	case hasSub && want > sub.left() && tasks > 0:
 		report("FAIL", fmt.Sprintf("Slurm takes %d more queued jobs from you (%s), but Nextflow queues up to %d at once (%s; %s): "+
 			"sbatch refuses the rest and the run stops. Set executor.queueSize = %d, or less if you run other pipelines at the same time",
@@ -253,6 +257,8 @@ func checkJobLimits(o Options, config map[string]string, tasks int, run command.
 		report("OK", fmt.Sprintf("Slurm takes %d more queued jobs from you (%s); Nextflow queues up to %d (%s)", sub.left(), sub, want, wantFrom))
 	}
 	switch {
+	case hasRun && runL.left() == 0:
+		report("INFO", fmt.Sprintf("none of your jobs start until some of those running finish (%s); they wait in the queue", runL))
 	case hasRun && want > runL.left():
 		report("INFO", fmt.Sprintf("at most %d more of your jobs run at once (%s); the rest wait in the queue", runL.left(), runL))
 	case !hasSub && !hasRun:

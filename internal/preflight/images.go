@@ -156,14 +156,19 @@ func simpleName(process string) string {
 
 // cacheName is the file name Nextflow gives an image in its cache directory.
 func cacheName(image string) string {
+	// As SingularityCache.simpleName in Nextflow 25.10.0.
+	name := image
 	if _, rest, found := strings.Cut(image, "://"); found {
-		image = rest
+		name = rest
 	}
-	name := strings.NewReplacer(":", "-", "/", "-").Replace(image)
-	if !strings.HasSuffix(name, ".img") && !strings.HasSuffix(name, ".sif") {
-		name += ".img"
+	ext := ".img"
+	switch {
+	case strings.Contains(name, ".sif:"):
+		ext, name = ".sif", strings.ReplaceAll(name, ".sif:", "-")
+	case strings.HasSuffix(name, ".sif"):
+		ext, name = ".sif", strings.TrimSuffix(name, ".sif")
 	}
-	return name
+	return strings.NewReplacer(":", "-", "/", "-").Replace(name) + ext
 }
 
 var imageURL = regexp.MustCompile(`^[^/:. ]+://`)
