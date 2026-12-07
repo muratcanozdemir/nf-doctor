@@ -109,8 +109,9 @@ process requests (from a dry run with stubs; nothing is submitted)
 
 The dry run is kept apart from your run:
 
-- Every task runs locally, as its stub. A process without a stub is not run: `/bin/true`
-  stands in for its script.
+- Every task runs locally, as its stub. A process without a stub is not run: it succeeds
+  without creating its files. Only what Nextflow adds to capture `env()` and `eval()`
+  outputs runs.
 - Inputs are linked, not copied, whatever the pipeline's `stageInMode`. Remote inputs,
   such as `https://` URLs, are still downloaded: Nextflow stages them on the launch host
   before any task runs.

@@ -156,16 +156,17 @@ func TestCheckRequestsWithoutSlurm(t *testing.T) {
 }
 
 func TestDryRunConfigIsFilledIn(t *testing.T) {
-	config := dryRunReplacer("/t/trace.tsv", 3).Replace(dryRunConfig)
-	for _, placeholder := range []string{"TRACE_FILE", "ATTEMPTS"} {
+	config := dryRunReplacer("/t/trace.tsv", "/t/dryrun-shell.sh", 3).Replace(dryRunConfig)
+	for _, placeholder := range []string{"TRACE_FILE", "SHELL_FILE", "ATTEMPTS"} {
 		if strings.Contains(config, placeholder) {
 			t.Errorf("%s left in:\n%s", placeholder, config)
 		}
 	}
-	if !strings.Contains(config, "task.attempt < 3") || !strings.Contains(config, "file = '/t/trace.tsv'") {
+	if !strings.Contains(config, "task.attempt < 3") || !strings.Contains(config, "file = '/t/trace.tsv'") ||
+		!strings.Contains(config, "['/bin/bash', '/t/dryrun-shell.sh', 'fail']") {
 		t.Error(config)
 	}
-	if dryRunReplacer("x", 0).Replace("ATTEMPTS") != "1" {
+	if dryRunReplacer("x", "y", 0).Replace("ATTEMPTS") != "1" {
 		t.Error("attempts below 1")
 	}
 }

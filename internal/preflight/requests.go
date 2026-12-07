@@ -18,6 +18,9 @@ import (
 //go:embed dryrun.config
 var dryRunConfig string
 
+//go:embed dryrun-shell.sh
+var dryRunShell string
+
 // request is what Nextflow would submit for one process, as resolved by a dry run.
 type request struct {
 	cpus           int
@@ -52,8 +55,8 @@ func nxfOpts() string {
 }
 
 // dryRunReplacer fills in dryrun.config's placeholders.
-func dryRunReplacer(trace string, attempts int) *strings.Replacer {
-	return strings.NewReplacer("TRACE_FILE", trace, "ATTEMPTS", strconv.Itoa(max(1, attempts)))
+func dryRunReplacer(trace, shell string, attempts int) *strings.Replacer {
+	return strings.NewReplacer("TRACE_FILE", trace, "SHELL_FILE", shell, "ATTEMPTS", strconv.Itoa(max(1, attempts)))
 }
 
 // runDryRun runs the pipeline with -stub-run, locally, with publishing and
@@ -62,7 +65,11 @@ func runDryRun(o Options, dir string, run command.Runner) (dryRun, error) {
 	var d dryRun
 	trace := filepath.Join(dir, "trace.tsv")
 	config := filepath.Join(dir, "dryrun.config")
-	if err := os.WriteFile(config, []byte(dryRunReplacer(trace, o.Attempts).Replace(dryRunConfig)), 0o600); err != nil {
+	shell := filepath.Join(dir, "dryrun-shell.sh")
+	if err := os.WriteFile(shell, []byte(dryRunShell), 0o600); err != nil {
+		return d, err
+	}
+	if err := os.WriteFile(config, []byte(dryRunReplacer(trace, shell, o.Attempts).Replace(dryRunConfig)), 0o600); err != nil {
 		return d, err
 	}
 	log := filepath.Join(dir, "nextflow.log")
