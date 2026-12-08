@@ -121,6 +121,35 @@ func assocLimits(records []assocRecord, me, account string) ([]jobLimit, string)
 // qosLimits are the job-count limits of a QOS. Jobs in use are counted from
 // squeue, which shows only the user's own jobs where PrivateData hides others.
 func qosLimits(qos, me, account string, run command.Runner) []jobLimit {
+	return qosLimitsOf(qos, "--qos="+qos, "QOS "+qos, me, account, run)
+}
+
+// partitionQOS is the QOS a partition imposes on every job in it, if any.
+func partitionQOS(partition string, run command.Runner) string {
+	out, err := run(30*time.Second, "scontrol", "--oneliner", "show", "partition", partition)
+	if err != nil {
+		return ""
+	}
+	for f := range strings.FieldsSeq(out) {
+		if qos, found := strings.CutPrefix(f, "QoS="); found && qos != "N/A" {
+			return qos
+		}
+	}
+	return ""
+}
+
+// partitionLimits are the job-count limits of a partition's QOS. They count
+// every job in the partition, whatever QOS the job asked for.
+func partitionLimits(partition, me, account string, run command.Runner) []jobLimit {
+	qos := partitionQOS(partition, run)
+	if qos == "" {
+		return nil
+	}
+	return qosLimitsOf(qos, "--partition="+partition, "QOS "+qos+" of partition "+partition, me, account, run)
+}
+
+// qosLimitsOf reads a QOS's limits, counting the jobs squeue's filter selects.
+func qosLimitsOf(qos, filter, name, me, account string, run command.Runner) []jobLimit {
 	out, err := run(30*time.Second, "sacctmgr", "--noheader", "--parsable2", "show", "qos", "where", "name="+qos,
 		"format=MaxJobsPU,MaxSubmitPU,MaxJobsPA,MaxSubmitPA,GrpJobs,GrpSubmit")
 	if err != nil {
@@ -130,7 +159,7 @@ func qosLimits(qos, me, account string, run command.Runner) []jobLimit {
 	if len(f) != 6 {
 		return nil
 	}
-	queue, _ := run(30*time.Second, "squeue", "--noheader", "--qos="+qos, "--format=%u|%a|%t")
+	queue, _ := run(30*time.Second, "squeue", "--noheader", filter, "--format=%u|%a|%t")
 	var userAll, userRun, acctAll, acctRun, all, running int
 	for line := range strings.SplitSeq(queue, "\n") {
 		p := strings.Split(strings.TrimSpace(line), "|")
@@ -161,12 +190,12 @@ func qosLimits(qos, me, account string, run command.Runner) []jobLimit {
 		used   int
 		about  string
 	}{
-		{false, userRun, "MaxJobsPerUser of QOS " + qos},
-		{true, userAll, "MaxSubmitJobsPerUser of QOS " + qos},
-		{false, acctRun, "MaxJobsPerAccount of QOS " + qos},
-		{true, acctAll, "MaxSubmitJobsPerAccount of QOS " + qos},
-		{false, running, "GrpJobs of QOS " + qos + ", shared by its users"},
-		{true, all, "GrpSubmitJobs of QOS " + qos + ", shared by its users"},
+		{false, userRun, "MaxJobsPerUser of " + name},
+		{true, userAll, "MaxSubmitJobsPerUser of " + name},
+		{false, acctRun, "MaxJobsPerAccount of " + name},
+		{true, acctAll, "MaxSubmitJobsPerAccount of " + name},
+		{false, running, "GrpJobs of " + name + ", shared by its users"},
+		{true, all, "GrpSubmitJobs of " + name + ", shared by its users"},
 	} {
 		if n, err := strconv.Atoi(f[i]); err == nil {
 			limits = append(limits, jobLimit{l.submit, n, l.used, l.about})
@@ -202,7 +231,7 @@ func queueSize(config map[string]string, nf *version) (n int, unlimited bool, fr
 // takes from the user. Past a submit limit sbatch refuses the job, and the run
 // stops; past a run limit, jobs wait. tasks is the dry run's number of tasks,
 // 0 if unknown.
-func checkJobLimits(o Options, config map[string]string, nf *version, tasks int, run command.Runner, report func(string, string)) {
+func checkJobLimits(o Options, config map[string]string, nf *version, partitions []string, tasks int, run command.Runner, report func(string, string)) {
 	enforce, err := run(30*time.Second, "scontrol", "show", "config")
 	if err != nil {
 		report("SKIP", "could not read Slurm's configuration: "+command.OneLine(enforce, err))
@@ -230,6 +259,9 @@ func checkJobLimits(o Options, config map[string]string, nf *version, tasks int,
 	}
 	if qos != "" {
 		limits = append(limits, qosLimits(qos, u.Username, account, run)...)
+	}
+	for _, p := range partitions {
+		limits = append(limits, partitionLimits(p, u.Username, account, run)...)
 	}
 
 	size, unlimited, sizeFrom := queueSize(config, nf)

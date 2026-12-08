@@ -235,6 +235,16 @@ joblimits)
   cd "$D" || exit 1
   ;;
 
+partitionqos)
+  # Run by ../e2e.sh while partition main's QOS pq lets each user queue 1 job.
+  cd jl || exit 1
+  sbatch --hold -p main --wrap true -o /dev/null >/dev/null
+  expect "job limits: partition QOS" 1 'FAIL  Slurm takes no more queued jobs from you \(MaxSubmitJobsPerUser of QOS pq of partition main: 1, 1 in use\)' \
+                                       -- preflight -pipeline main.nf -partition main -params-file many.yml
+  scancel --me
+  cd "$D" || exit 1
+  ;;
+
 unavailable)
   expect "no node available"      2 'was cancelled' -- preflight -partition main -wait 20s
   ;;

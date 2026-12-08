@@ -58,6 +58,12 @@ echo "==> preflight: job limits"
 root sacctmgr -i modify user alice set MaxSubmitJobs=2 >/dev/null
 phase joblimits
 root sacctmgr -i modify user alice set MaxSubmitJobs=-1 >/dev/null
+echo "==> preflight: partition QOS"
+root sacctmgr -i add qos pq MaxSubmitJobsPerUser=1 >/dev/null
+root scontrol update PartitionName=main QOS=pq
+phase partitionqos
+root scontrol update PartitionName=main QOS=
+root sacctmgr -i delete qos pq >/dev/null
 echo "==> examples"
 tar -C "$ROOT" -c examples | docker exec -i $HEAD su - alice -c 'tar -C /shared/alice/e2e -x'
 phase examples

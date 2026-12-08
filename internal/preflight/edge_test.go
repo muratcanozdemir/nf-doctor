@@ -205,7 +205,7 @@ func TestCheckJobLimitsEdges(t *testing.T) {
 	}
 	for _, c := range cases {
 		var out strings.Builder
-		checkJobLimits(Options{}, nil, nil, c.tasks, c.run, func(status, msg string) {
+		checkJobLimits(Options{}, nil, nil, nil, c.tasks, c.run, func(status, msg string) {
 			out.WriteString(status + strings.Repeat(" ", 6-len(status)) + msg + "\n")
 		})
 		for _, w := range c.want {
@@ -273,7 +273,7 @@ func TestJobLimitsWithoutQueueLimit(t *testing.T) {
 		{4, "OK    Slurm takes 10 more queued jobs from you"},
 	} {
 		var out strings.Builder
-		checkJobLimits(Options{}, config, &version{25, 10, 0}, c.tasks, run, func(status, msg string) {
+		checkJobLimits(Options{}, config, &version{25, 10, 0}, nil, c.tasks, run, func(status, msg string) {
 			out.WriteString(status + strings.Repeat(" ", 6-len(status)) + msg + "\n")
 		})
 		if !strings.Contains(out.String(), c.want) {
@@ -360,5 +360,38 @@ func TestAssetsDir(t *testing.T) {
 	t.Setenv("HOME", "/home/u")
 	if got := assetsDir(); got != "/home/u/.nextflow/assets" {
 		t.Error(got)
+	}
+}
+
+func TestPartitionLimits(t *testing.T) {
+	var queried []string
+	run := func(_ time.Duration, name string, args ...string) (string, error) {
+		switch {
+		case name == "scontrol" && args[len(args)-1] == "main":
+			return "PartitionName=main AllowGroups=ALL AllowQos=ALL QoS=pq Nodes=n1", nil
+		case name == "scontrol" && args[len(args)-1] == "short":
+			return "PartitionName=short AllowQos=ALL QoS=N/A Nodes=n1", nil
+		case name == "scontrol":
+			return "", errors.New("exit status 1") // no such partition
+		case name == "sacctmgr":
+			return "|2||||\n", nil // MaxSubmitJobsPerUser=2
+		case name == "squeue":
+			queried = append(queried, strings.Join(args, " "))
+			return "alice|lab|PD\nbob|lab|R\n", nil
+		}
+		return "", nil
+	}
+	l := partitionLimits("main", "alice", "lab", run)
+	if len(l) != 1 || l[0].about != "MaxSubmitJobsPerUser of QOS pq of partition main" || l[0].max != 2 || l[0].used != 1 {
+		t.Errorf("%+v", l)
+	}
+	// Counted by partition, whatever QOS the jobs asked for.
+	if len(queried) != 1 || !strings.Contains(queried[0], "--partition=main") || strings.Contains(queried[0], "--qos") {
+		t.Errorf("squeue %q", queried)
+	}
+	for _, p := range []string{"short", "gone"} {
+		if l := partitionLimits(p, "alice", "lab", run); l != nil {
+			t.Errorf("%s: %+v", p, l)
+		}
 	}
 }

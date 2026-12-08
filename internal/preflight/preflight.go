@@ -167,7 +167,7 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 	}
 	if config == nil || config["process.executor"] == "slurm" {
 		fmt.Fprintln(w, "job limits")
-		checkJobLimits(o, config, nf, tasks, run, report)
+		checkJobLimits(o, config, nf, partitions, tasks, run, report)
 	}
 	for _, p := range partitions {
 		fmt.Fprintf(w, "partition %s\n", p)
