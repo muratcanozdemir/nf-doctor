@@ -14,6 +14,10 @@ nf-doctor explain -bundle run.tar.gz # also write a bundle for the cluster admin
 It takes the Slurm job IDs from the log, asks `sacct` about them, reads `.exitcode` and the
 end of `.command.err` in each work directory, and applies [fixed rules](diagnoses.md).
 
+- **Errors that are not a failed job** are quoted from the log: a run that stopped before
+  submitting anything, a task whose job succeeded but which Nextflow failed (a missing
+  output, publishing), or an error in the workflow's code. These are failures.
+- **A fix** follows each error that is [recognised](diagnoses.md).
 - **What stopped the run comes first.** When Nextflow stops a run because a task failed,
   the tasks it cancelled as a result are listed apart, not as failures of their own.
 - **A run whose Nextflow process died** (killed, out of memory, its terminal closed) leaves
@@ -69,7 +73,8 @@ issue: the report itself is not redacted.
 
 `-json` writes the same report as one JSON object: `result` (`ok`, `failed` or
 `incomplete`), `stopped_by`, `cancelled_by_nextflow`, `failures` grouped by process and
-cause, `recovered_by_retry`, `waiting`, `suggestions`, and counts. Each failure has its
+cause, `recovered_by_retry`, `waiting`, `suggestions`, `launch_problems` (each with a
+`kind`, such as `nextflow_error`), and counts. A recognised error has a `fix`. Each failure has its
 Slurm state and exit code, node, work directory, `.exitcode`, the end of its error output,
 and, when they bear on it, the memory (`requested_mb`, `peak_mb`) and time
 (`limit_seconds`, `elapsed_seconds`). The exit status is as above. Field names will not

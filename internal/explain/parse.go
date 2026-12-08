@@ -25,6 +25,8 @@ type runLog struct {
 	abortedBy   string            // task whose failure stopped the run
 	killedRest  bool              // Nextflow cancelled running tasks when it stopped
 	finished    bool              // Nextflow reached its normal end
+	// The first reason Nextflow gave for stopping, and the task it concerned.
+	stopTask, stopMessage string
 }
 
 var (
@@ -37,6 +39,10 @@ var (
 	resubmitLine = regexp.MustCompile(`\[([0-9a-f]{2}/[0-9a-f]{6})\] Re-submitted process > (.+)`)
 	abortLine    = regexp.MustCompile(`Error executing process > '(.+)'`)
 	pullLine     = regexp.MustCompile(`command: (?:apptainer|singularity) +pull .* (\S+) > /dev/null`)
+	finalizeLine = regexp.MustCompile(`ERROR .* - Unexpected error while finalizing task '(.+?)' - cause: (.+)`)
+	launcherLine = regexp.MustCompile(`ERROR nextflow\.cli\.Launcher - (.*)`)
+	abortedLine  = regexp.MustCompile(`DEBUG nextflow\.cli\.Launcher - Operation aborted`)
+	scriptLine   = regexp.MustCompile(`ERROR nextflow\.(?:Session|Nextflow|extension\.[A-Za-z]+) - (.*)`)
 )
 
 func parseLog(text string) runLog {
@@ -108,7 +114,65 @@ func parseLog(text string) runLog {
 	if slurm == 0 {
 		log.otherExec = all
 	}
+	log.stopTask, log.stopMessage = stopReason(text)
 	return log
+}
+
+// stopReason finds the first error Nextflow logged: a task's "Caused by", a
+// failure to finalize one, or an error before or outside any task.
+func stopReason(text string) (task, message string) {
+	lines := strings.Split(text, "\n")
+	// next is the first line with text from i on, without the Java class of an
+	// exception.
+	next := func(i int) string {
+		for ; i < len(lines) && i >= 0; i++ {
+			if s := strings.TrimSpace(lines[i]); s != "" {
+				if class, msg, found := strings.Cut(s, ": "); found && strings.HasSuffix(class, "Exception") && !strings.Contains(class, " ") {
+					return msg
+				}
+				return s
+			}
+		}
+		return ""
+	}
+	for i, line := range lines {
+		line = strings.TrimRight(line, "\r")
+		// Most lines are neither; spare them the patterns below.
+		if !strings.Contains(line, "ERROR ") && !strings.Contains(line, "Operation aborted") {
+			continue
+		}
+		if m := abortLine.FindStringSubmatch(line); m != nil {
+			for j := i + 1; j < len(lines) && j < i+8; j++ {
+				if strings.TrimSpace(lines[j]) == "Caused by:" {
+					return m[1], next(j + 1)
+				}
+			}
+			continue
+		}
+		if m := finalizeLine.FindStringSubmatch(line); m != nil {
+			return m[1], strings.TrimSpace(m[2])
+		}
+		if abortedLine.MatchString(line) {
+			return "", next(i + 1)
+		}
+		m := launcherLine.FindStringSubmatch(line)
+		if m == nil {
+			m = scriptLine.FindStringSubmatch(line)
+		}
+		if m != nil {
+			// This exception's message is only the path.
+			if i+1 < len(lines) {
+				if file, found := strings.CutPrefix(strings.TrimSpace(lines[i+1]), "java.nio.file.NoSuchFileException: "); found {
+					return "", "No such file or directory: " + file
+				}
+			}
+			if msg := strings.TrimSpace(m[1]); msg != "" && !strings.HasPrefix(msg, "@") {
+				return "", msg
+			}
+			return "", next(i + 1)
+		}
+	}
+	return "", ""
 }
 
 // shortHash is how Nextflow names a task in its log: "3b/c6ff1b" for the work

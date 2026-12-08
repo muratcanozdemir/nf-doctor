@@ -118,6 +118,7 @@ func readEvidence(workDir string) evidence {
 	}
 	for _, name := range []string{".command.err", ".command.log"} {
 		if e.stderr = tail(filepath.Join(workDir, name), 5); e.stderr != "" {
+			e.errorText = tail(filepath.Join(workDir, name), 40)
 			break
 		}
 	}
@@ -166,4 +167,5 @@ type finding struct {
 	attempt
 	evidence
 	cause string
+	fix   string
 }

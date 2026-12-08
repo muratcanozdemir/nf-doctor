@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/muratcanozdemir/nf-doctor/internal/advice"
 	"github.com/muratcanozdemir/nf-doctor/internal/command"
 )
 
@@ -82,10 +83,15 @@ func runDryRun(o Options, dir string, run command.Runner) (dryRun, error) {
 		// Keep the dry run out of the launch directory's history and cache.
 		"NXF_CACHE_DIR=" + filepath.Join(dir, "cache"), "NXF_ANSI_LOG=false", nxfOpts(),
 		"nextflow", "-log", log, "run", o.Pipeline, "-stub-run", "-ansi-log", "false",
-		"-work-dir", filepath.Join(dir, "work"), "-c", config,
+		"-work-dir", filepath.Join(dir, "work"),
 		// Pipelines that publish through params.outdir write here instead.
 		"--outdir", filepath.Join(dir, "outdir"),
 	}
+	// The dry run's configuration comes last, so that it overrides the others.
+	for _, file := range o.Configs {
+		args = append(args, "-c", file)
+	}
+	args = append(args, "-c", config)
 	if o.Revision != "" {
 		args = append(args, "-r", o.Revision)
 	}
@@ -131,12 +137,66 @@ func runDryRun(o Options, dir string, run command.Runner) (dryRun, error) {
 }
 
 func startError(out string, err error) string {
+	var rest []string
 	for line := range strings.SplitSeq(out, "\n") {
-		if msg, found := strings.CutPrefix(strings.TrimSpace(line), "ERROR ~ "); found {
+		line = strings.TrimSpace(line)
+		if msg, found := strings.CutPrefix(line, "ERROR ~ "); found {
 			return msg
 		}
+		if line != "" && !noise.MatchString(line) {
+			rest = append(rest, line)
+		}
 	}
-	return command.OneLine(lastLines(out, 3), err)
+	return command.OneLine(lastLines(strings.Join(rest, "\n"), 3), err)
+}
+
+// noise is what Nextflow prints around an error message.
+var noise = regexp.MustCompile(`N E X T F L O W|^Launching |^WARN: |is available - Please consider|^-- Check `)
+
+// loadError is Nextflow's message when it ran but could not load the pipeline
+// or its configuration; other failures, such as no Nextflow at all, are not.
+func loadError(err error) (string, bool) {
+	out := err.Error()
+	for line := range strings.SplitSeq(out, "\n") {
+		// Parse errors name the line and character further down.
+		if i := strings.Index(line, "Unable to parse config file"); i >= 0 {
+			if m := parseAt.FindString(out); m != "" {
+				return strings.TrimSpace(line[i:]) + " " + m, true
+			}
+			return strings.TrimSpace(line[i:]), true
+		}
+		if _, after, ok := strings.Cut(line, "ERROR ~ "); ok {
+			return strings.TrimSpace(after), true
+		}
+		if i := strings.Index(line, "Unknown configuration profile"); i >= 0 {
+			return strings.TrimSpace(line[i:]), true
+		}
+		if strings.Contains(line, "is already defined") {
+			return strings.TrimSpace(line), true
+		}
+	}
+	return "", false
+}
+
+var parseAt = regexp.MustCompile(`Unexpected [^\n]*@ line \d+, column \d+`)
+
+var bareNumber = regexp.MustCompile(`^[1-9]\d*$`)
+
+// checkUnits warns about a time or memory written without a unit, which
+// Nextflow reads as milliseconds or bytes.
+func checkUnits(config map[string]string, report func(string, string)) {
+	for _, key := range slices.Sorted(maps.Keys(config)) {
+		value := config[key]
+		if !strings.HasPrefix(key, "process.") || !bareNumber.MatchString(value) {
+			continue
+		}
+		switch {
+		case strings.HasSuffix(key, ".time"):
+			report("WARN", fmt.Sprintf("%s = %s has no unit: Nextflow reads it as milliseconds. Write a unit, such as '%sh' or '%sm'", key, value, value, value))
+		case strings.HasSuffix(key, ".memory"):
+			report("WARN", fmt.Sprintf("%s = %s has no unit: Nextflow reads it as bytes. Write a unit, such as '%s GB'", key, value, value))
+		}
+	}
 }
 
 func lastLines(s string, n int) string {
@@ -337,10 +397,16 @@ func humanMB(mb int64) string {
 func checkRequests(d dryRun, config map[string]string, extra []string, run command.Runner, report func(string, string)) (partitions []string) {
 	if d.startErr != "" {
 		report("FAIL", "the pipeline did not start in a dry run: "+d.startErr)
+		if a, ok := advice.Nextflow(d.startErr); ok {
+			report("FIX", a.Fix)
+		}
 		return nil
 	}
 	if d.stopErr != "" {
 		report("FAIL", "the pipeline stopped during the dry run: "+d.stopErr)
+		if a, ok := advice.Nextflow(d.stopErr); ok {
+			report("FIX", a.Fix)
+		}
 	}
 	if executor := config["process.executor"]; executor != "slurm" {
 		report("WARN", fmt.Sprintf("process.executor is %q, not slurm: requests not checked", executor))
@@ -384,6 +450,9 @@ func checkRequests(d dryRun, config map[string]string, extra []string, run comma
 		ok := err == nil
 		if !ok {
 			report("FAIL", fmt.Sprintf("Slurm refuses %s (%s): %s", who, r, command.OneLine(out, err)))
+			if a, ok := advice.Sbatch(out); ok {
+				report("FIX", a.Fix)
+			}
 		}
 		if r.time != "" && p != "" {
 			ok = checkTime(p, r.time, run, func(status, msg string) { report(status, who+": "+msg) }) && ok

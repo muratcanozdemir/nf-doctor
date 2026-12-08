@@ -55,6 +55,9 @@ func (r *Report) WriteText(w io.Writer) {
 		for _, d := range p.Details {
 			fmt.Fprintf(w, "    %s\n", d)
 		}
+		if p.Fix != "" {
+			fmt.Fprintf(w, "  Fix: %s\n", p.Fix)
+		}
 	}
 	if r.Jobs == 0 && r.Cached > 0 && len(r.Launch) == 0 && len(r.attempts) == 0 {
 		fmt.Fprintf(w, "Nothing to explain: all %d tasks were cached.\n", r.Cached)
@@ -72,7 +75,7 @@ func (r *Report) WriteText(w io.Writer) {
 	case r.StoppedBy != nil:
 		fmt.Fprintf(w, "The run stopped because %s failed.\n", r.StoppedBy.Task)
 		writeFailure(w, *r.StoppedBy)
-	case r.StoppedByTask != "":
+	case r.StoppedByTask != "" && len(r.Launch) == 0:
 		fmt.Fprintf(w, "The run stopped because %s failed; sacct has no record of that job.\n", r.StoppedByTask)
 	}
 	if len(r.Cancelled) > 0 {
@@ -133,6 +136,9 @@ func (r *Report) WriteText(w io.Writer) {
 
 func writeFailure(w io.Writer, f Failure) {
 	fmt.Fprintf(w, "\n%s (job %s)\n  %s\n", f.Task, f.Job, f.Cause)
+	if f.Fix != "" {
+		fmt.Fprintf(w, "  Fix: %s\n", f.Fix)
+	}
 	if usage := usageLine(f); usage != "" {
 		fmt.Fprintf(w, "  %s\n", usage)
 	}

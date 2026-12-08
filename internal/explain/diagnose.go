@@ -18,6 +18,7 @@ type evidence struct {
 	dirVisible bool
 	exitFile   string  // content of .exitcode, "" if missing
 	stderr     string  // end of .command.err
+	errorText  string  // more of it, to recognise known errors in
 	peakMB     float64 // peak_rss from .command.trace, 0 if absent
 }
 

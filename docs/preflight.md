@@ -20,6 +20,7 @@ Run it from the pipeline's launch directory, so that `nextflow.config` is picked
 | `-revision R` | Revision of a pipeline from a repository, as `nextflow run -r`. |
 | `-profile NAME` | Nextflow profile used with `-pipeline`. |
 | `-params-file FILE` | Pipeline parameters for the dry run, as for `nextflow run`. |
+| `-c FILE` | Extra configuration file, as for `nextflow run`; may be repeated. Give those you launch with. |
 | `-attempts N` | Attempts per task whose requests are checked. Default 2, since retries often ask for more. |
 | `-dry-run-timeout 15m` | How long the dry run may take. |
 | `-cache DIR` | Image cache. Default: configuration, then `NXF_APPTAINER_CACHEDIR` (or the Singularity one), then `work/singularity`. |
@@ -67,6 +68,10 @@ Slurm enforces limits (`AccountingStorageEnforce` includes `limits`).
 
 **Pipeline** (with `-pipeline`):
 
+- Nextflow can load it: an unknown profile or a configuration error is a `FAIL`. The
+  scheduler and compute node are still checked.
+- A `process` time or memory written as a bare number, which Nextflow reads as
+  milliseconds or bytes. A `WARN`. Values set by a closure are not looked at.
 - Known Nextflow bugs that your version and configuration would trigger: see
   [below](#known-nextflow-bugs).
 - A test profile left on: nf-core test profiles name themselves in
@@ -178,6 +183,7 @@ When the version cannot be read, that is a `WARN`, and no bug is checked.
 |---|---|
 | `OK` | Checked and fine |
 | `FAIL` | The run is likely to fail |
+| `FIX` | What to do about the `FAIL` above it, where the error is [recognised](diagnoses.md) |
 | `WARN` | Worth knowing; does not change the exit status |
 | `SKIP` | Could not be checked |
 

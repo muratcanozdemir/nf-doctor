@@ -29,7 +29,14 @@ func inspectPipeline(o Options, scratch string, run command.Runner) (pipelineInf
 	pipeline, profile, revision := o.Pipeline, o.Profile, o.Revision
 	env := []string{"NXF_CACHE_DIR=" + filepath.Join(scratch, "inspect"), "NXF_WORK=" + filepath.Join(scratch, "inspect-work"), nxfOpts(), "nextflow"}
 	inspect := append(slices.Clone(env), "-q", "inspect", pipeline, "-format", "json")
-	config := append(slices.Clone(env), "-q", "config", pipeline, "-flat")
+	config := slices.Clone(env)
+	for _, file := range o.Configs {
+		config = append(config, "-c", file) // before the command: config has no -c
+	}
+	config = append(config, "-q", "config", pipeline, "-flat")
+	for _, file := range o.Configs {
+		inspect = append(inspect, "-c", file)
+	}
 	if revision != "" { // nextflow config has no -r: it reads the checked-out revision
 		inspect = append(inspect, "-r", revision)
 	}

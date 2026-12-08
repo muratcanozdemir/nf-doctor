@@ -250,6 +250,51 @@ partitionqos)
   cd "$D" || exit 1
   ;;
 
+diagnose)
+  # Failures without a failed job, and pipelines that never get one.
+  rm -rf dg; mkdir dg; cd dg || exit 1
+  one='process T { script: "true" }'
+  fault() { # fault NAME SCRIPT [nextflow run args...]
+    mkdir "$1"; echo "process.executor='slurm'" > "$1/nextflow.config"; printf '%s\n' "$2" > "$1/main.nf"
+    ( cd "$1" && shift 2 && timeout 500 nextflow run main.nf "$@" </dev/null >out.txt 2>&1 )
+  }
+  explained() { ( cd "$1" && nf-doctor explain ); }
+  fault output 'process T { output: path "never.txt"
+  script: "true" }
+  workflow { T() }'
+  fault publish 'process T { publishDir "/proc/nope", mode: "copy", failOnError: true
+  output: path "a"
+  script: "touch a" }
+  workflow { T() }'
+  fault denied 'process T { script: "echo x > /proc/version" }
+  workflow { T() }'
+  fault profile "$one
+  workflow { T() }" -profile nope
+  fault nofile "$one
+  workflow { file('/no/such.fa', checkIfExists: true); T() }"
+  fault hook "$one
+  workflow { T() }
+  workflow.onComplete { throw new RuntimeException('hook') }"
+  expect "explain: missing output" 1 'did not write a file' 'Fix: Compare' '!No failed Slurm jobs' -- explained output
+  expect "explain: publish"        1 'publish directory' 'Fix: ' '!No failed Slurm jobs' -- explained publish
+  expect "explain: task error"     1 'refused access to a file' 'Fix: ' -- explained denied
+  expect "explain: unknown profile" 1 'before submitting any job: .*no profile' 'show-profiles' -- explained profile
+  expect "explain: missing file"   1 'does not exist on this host' '/no/such.fa' -- explained nofile
+  expect "explain: failed hook"    0 'No failed Slurm jobs' -- explained hook
+
+  cd profile || exit 1
+  expect "preflight: unknown profile" 1 "FAIL  Nextflow cannot load the pipeline: Unknown configuration profile: 'nope'" 'FIX   List them' \
+                                        'partition main' -- preflight -partition main -pipeline main.nf -profile nope
+  echo "includeConfig ‘x’" > broken.config
+  expect "preflight: config syntax" 1 'cannot load the pipeline: Unable to parse config file.*@ line' 'FIX ' -- preflight -partition main -pipeline main.nf -c broken.config
+  echo "process.clusterOptions = '--account=nosuch'" > site.config
+  expect "preflight: -c is checked" 1 'Slurm refuses T' 'FIX   List yours' -- preflight -partition main -pipeline main.nf -c site.config
+  echo "process.time = 4" > units.config
+  echo "process.memory = '100 MB'" > more.config
+  expect "preflight: no unit"      0 'WARN  process.time = 4 has no unit' -- preflight -partition main -pipeline main.nf -c units.config -c more.config
+  cd "$D" || exit 1
+  ;;
+
 unavailable)
   expect "no node available"      2 'was cancelled' -- preflight -partition main -wait 20s
   ;;
