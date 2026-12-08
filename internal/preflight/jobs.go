@@ -69,15 +69,16 @@ func parseAssocMgr(out string) []assocRecord {
 	return records
 }
 
-// limitValue reads "5(2)": limit 5, 2 in use. "N(0)" and "" are no limit.
+// limitValue reads "5(2)": limit 5, 2 in use. "N(0)" and "" are no limit,
+// and so is a negative number, which is how sacctmgr is told to remove one.
 func limitValue(s string) (limit, used int, ok bool) {
 	v, rest, _ := strings.Cut(s, "(")
 	limit, err := strconv.Atoi(v)
-	if err != nil {
+	if err != nil || limit < 0 {
 		return 0, 0, false
 	}
 	used, _ = strconv.Atoi(strings.TrimSuffix(rest, ")"))
-	return limit, used, true
+	return limit, max(used, 0), true
 }
 
 // assocLimits are the job-count limits of the user's association in the

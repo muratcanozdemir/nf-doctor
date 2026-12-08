@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # The shell of the dry run's tasks that are not to run their stub, written by
 # nf-doctor preflight. Nextflow runs it as `/bin/bash THIS MODE SCRIPT [ARGS]`,
 # for the task's .command.sh and for the wrapper's trace (.command.run
