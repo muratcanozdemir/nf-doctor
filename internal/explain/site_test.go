@@ -1,6 +1,7 @@
 package explain
 
 import (
+	"encoding/csv"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -36,12 +37,12 @@ func TestUsageSite(t *testing.T) {
 	for i, u := range []string{"alice", "alice", "alice", "bob"} {
 		id := string(rune('1' + i))
 		rows = append(rows,
-			sacctRow(id, "nf-NF_SORT_(s"+id+")", u, "COMPLETED", "0:0", "32G", "08:00:00", "00:30:00", "", "8", "00:30:00", "/proj/"+u+"/work/ab/cdef0"+id),
-			sacctRow(id+".batch", "batch", "", "COMPLETED", "0:0", "", "", "00:30:00", "2G", "8", "00:30:00", ""))
+			sacctRow(id, "nf-NF_SORT_(s"+id+")", u, "COMPLETED", "0:0", "32G", "08:00:00", "00:30:00", "", "8", "00:30:00", map[string]string{"alice": "lab", "bob": "bio"}[u], "/proj/"+u+"/work/ab/cdef0"+id),
+			sacctRow(id+".batch", "batch", "", "COMPLETED", "0:0", "", "", "00:30:00", "2G", "8", "00:30:00", "", ""))
 	}
 	rows = append(rows,
-		sacctRow("9", "nf-FIT_(a)", "bob", "OUT_OF_MEMORY", "0:125", "4G", "01:00:00", "00:05:00", "", "1", "00:05:00", "/proj/bob/work/12/345678"),
-		sacctRow("10", "interactive", "carol", "COMPLETED", "0:0", "4G", "01:00:00", "00:05:00", "", "1", "00:05:00", "/home/carol"),
+		sacctRow("9", "nf-FIT_(a)", "bob", "OUT_OF_MEMORY", "0:125", "4G", "01:00:00", "00:05:00", "", "1", "00:05:00", "bio", "/proj/bob/work/12/345678"),
+		sacctRow("10", "interactive", "carol", "COMPLETED", "0:0", "4G", "01:00:00", "00:05:00", "", "1", "00:05:00", "lab", "/home/carol"),
 		"sacct: warning: something")
 	var args []string
 	calls := 0
@@ -62,6 +63,9 @@ func TestUsageSite(t *testing.T) {
 		"bob    FIT      0",
 		"By user, and by the work directory of their runs:",
 		"    /proj/alice/work  3 ",
+		"By Slurm account:",
+		"  lab      1      3      ", // alice's three; carol's job is not Nextflow's
+		"  bio      1      1      ", // bob's successful one; FIT ran out of memory
 		"// for alice\nprocess {\n    withName: 'NF[_:]SORT' { cpus = 2; memory = '3 GB'; time = '1h' }\n}",
 	} {
 		if !strings.Contains(text, want) {
@@ -92,6 +96,43 @@ func TestUsageSite(t *testing.T) {
 	}
 	if p := r.Processes[0]; p.User != "alice" || p.Selector != "NF[_:]SORT" || p.PeakMB != 2048 {
 		t.Errorf("%+v", p)
+	}
+	if len(r.Accounts) != 2 || r.Accounts[0].Account != "lab" || r.Accounts[0].Users != 1 || r.Accounts[0].Tasks != 3 {
+		t.Errorf("%+v", r.Accounts)
+	}
+
+	out.Reset()
+	if err := Usage(UsageOptions{Site: true, MinTasks: 3, CSV: true}, run, &out); err != nil {
+		t.Fatal(err)
+	}
+	records, err := csv.NewReader(strings.NewReader(out.String())).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// alice's NF_SORT, bob's NF_SORT and bob's FIT.
+	if len(records) != 4 || records[0][0] != "user" || records[0][1] != "process" || records[0][len(records[0])-1] != "suggestion" {
+		t.Fatalf("%q", records)
+	}
+	if row := records[1]; row[0] != "alice" || row[1] != "NF_SORT" || row[2] != "NF[_:]SORT" || row[3] != "3" ||
+		row[len(row)-1] != "withName: 'NF[_:]SORT' { cpus = 2; memory = '3 GB'; time = '1h' }" {
+		t.Errorf("%q", row)
+	}
+	if row := records[3]; row[0] != "bob" || row[1] != "FIT" || row[3] != "0" || row[12] != "1" || row[len(row)-1] != "" {
+		t.Errorf("%q", row)
+	}
+}
+
+func TestPerAccountEdges(t *testing.T) {
+	by := map[string]*ProcessUsage{
+		"":      {Tasks: 2, IdleCPUHours: 1}, // jobs without an account
+		"small": {Tasks: 1, IdleCPUHours: 1},
+		"big":   {Tasks: 5, IdleCPUHours: 1, IdleMemGBHrs: 40},
+		"fail":  {Tasks: 0}, // only failed jobs: nothing measured
+	}
+	users := map[string]map[string]bool{"": {"x": true}, "small": {"a": true, "b": true}, "big": {"a": true}}
+	got := perAccount(by, users)
+	if len(got) != 3 || got[0].Account != "big" || got[1].Account != "none" || got[2].Account != "small" || got[2].Users != 2 {
+		t.Errorf("%+v", got)
 	}
 }
 

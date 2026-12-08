@@ -98,6 +98,7 @@ func cli(args []string, stdout, stderr io.Writer) int {
 		fs.SetOutput(stderr)
 		var o explain.UsageOptions
 		fs.BoolVar(&o.JSON, "json", false, "write the summary as JSON")
+		fs.BoolVar(&o.CSV, "csv", false, "write the process table as CSV, for a spreadsheet")
 		fs.IntVar(&o.MinTasks, "min-tasks", 3, "suggest settings only for processes with at least this many successful tasks")
 		fs.BoolVar(&o.Site, "site", false, "read every user's Nextflow jobs from Slurm's accounting instead of logs (for admins)")
 		fs.StringVar(&o.Since, "since", explain.DefaultSince, "with -site: start of the period, as sacct -S takes it")
@@ -109,6 +110,9 @@ func cli(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		switch {
+		case o.JSON && o.CSV:
+			fmt.Fprintln(stderr, "nf-doctor: -json and -csv: choose one")
+			return 2
 		case o.Site && len(logs) > 0:
 			fmt.Fprintf(stderr, "nf-doctor: usage -site reads Slurm's accounting and takes no logs, got %q\n", logs)
 			return 2

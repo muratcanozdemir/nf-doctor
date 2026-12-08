@@ -1,6 +1,7 @@
 package explain
 
 import (
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 
@@ -19,7 +21,8 @@ import (
 type UsageOptions struct {
 	Logs     []string
 	JSON     bool
-	MinTasks int // suggest settings only for processes with this many successful tasks
+	CSV      bool // the process table as CSV
+	MinTasks int  // suggest settings only for processes with this many successful tasks
 	// Site reads every user's Nextflow jobs from Slurm's accounting instead of
 	// logs: for admins, who do not have the users' logs.
 	Site         bool
@@ -61,6 +64,7 @@ type UsageReport struct {
 	Since     string         `json:"since,omitempty"`
 	Until     string         `json:"until,omitempty"`
 	Users     []UserUsage    `json:"users,omitempty"`
+	Accounts  []AccountUsage `json:"accounts,omitempty"`
 	Processes []ProcessUsage `json:"processes"`
 	// OnlyCaller is set when -site found only the caller's own jobs, which is
 	// what Slurm shows other users when PrivateData hides jobs.
@@ -80,10 +84,13 @@ func Usage(o UsageOptions, run command.Runner, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if o.JSON {
+	switch {
+	case o.JSON:
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
 		return enc.Encode(r)
+	case o.CSV:
+		return r.writeCSV(w)
 	}
 	r.writeText(w, o.MinTasks)
 	return nil
@@ -279,6 +286,7 @@ func (r *UsageReport) writeText(w io.Writer, minTasks int) {
 	fmt.Fprintln(w, ".")
 	if r.Site {
 		r.writeUsers(w)
+		r.writeAccounts(w)
 		fmt.Fprintln(w, "cpus used is the busiest task's CPU time over its run time; peak is Slurm's sampled MaxRSS.\n"+
 			"Slurm samples every 30 s by default and misses short spikes.")
 	} else {
@@ -358,4 +366,34 @@ func (p ProcessUsage) setting() string {
 		line += "  // not lowered: " + strings.Join(why, ", ")
 	}
 	return line
+}
+
+// writeCSV writes the process table, one row per process (and user, with
+// -site), with the JSON's field names as headers: for a spreadsheet.
+func (r *UsageReport) writeCSV(w io.Writer) error {
+	c := csv.NewWriter(w)
+	header := []string{"process", "selector", "tasks", "cpus", "cpus_used", "memory_mb", "peak_mb",
+		"time_limit_seconds", "longest_seconds", "idle_cpu_hours", "idle_memory_gb_hours",
+		"memory_failures", "time_failures", "suggestion"}
+	if r.Site {
+		header = append([]string{"user"}, header...)
+	}
+	if err := c.Write(header); err != nil {
+		return err
+	}
+	f := func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
+	for _, p := range r.Processes {
+		row := []string{p.Process, p.Selector, strconv.Itoa(p.Tasks), strconv.Itoa(p.CPUs), f(p.CPUsUsed),
+			f(p.MemoryMB), f(p.PeakMB), strconv.Itoa(p.TimeSeconds), strconv.Itoa(p.LongestSecs),
+			f(p.IdleCPUHours), f(p.IdleMemGBHrs), strconv.Itoa(p.MemoryFailed), strconv.Itoa(p.TimeFailed),
+			strings.TrimSpace(p.setting())}
+		if r.Site {
+			row = append([]string{p.User}, row...)
+		}
+		if err := c.Write(row); err != nil {
+			return err
+		}
+	}
+	c.Flush()
+	return c.Error()
 }
