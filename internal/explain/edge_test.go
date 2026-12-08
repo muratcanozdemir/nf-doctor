@@ -164,12 +164,12 @@ func TestRunWorkDirEdges(t *testing.T) {
 
 func TestSiteRowsEdges(t *testing.T) {
 	seen := map[string]bool{"7": true}
-	out := sacctRow("5.batch", "batch", "", "COMPLETED", "0:0", "", "", "00:01:00", "9G", "1", "00:01:00", "") + "\n" + // a step before its job: no job to give it to
-		sacctRow("6", "nf-A_(x)", "alice", "CANCELLED by 1002", "0:0", "1G", "01:00:00", "00:01:00", "", "1", "00:01:00", "/w/ab/cd|~|ef") + "\n" + // "|~|" in the directory
-		sacctRow("6.batch", "batch", "", "CANCELLED", "0:15", "", "", "00:01:00", "3G", "1", "00:01:00", "") + "\n" +
-		sacctRow("6.extern", "extern", "", "COMPLETED", "0:0", "", "", "00:01:00", "1G", "1", "00:00:00", "") + "\n" +
-		sacctRow("7", "nf-B", "bob", "COMPLETED", "0:0", "1G", "01:00:00", "00:01:00", "", "1", "00:01:00", "/w/ab/cd") + "\n" + // read on an earlier day
-		sacctRow("8", "interactive", "carol", "COMPLETED", "0:0", "1G", "01:00:00", "00:01:00", "", "1", "00:01:00", "/home/carol") + "\n" + // not Nextflow's
+	out := sacctRow("5.batch", "batch", "", "COMPLETED", "0:0", "", "", "00:01:00", "9G", "1", "00:01:00", "", "") + "\n" + // a step before its job: no job to give it to
+		sacctRow("6", "nf-A_(x)", "alice", "CANCELLED by 1002", "0:0", "1G", "01:00:00", "00:01:00", "", "1", "00:01:00", "lab", "/w/ab/cd|~|ef") + "\n" + // "|~|" in the directory
+		sacctRow("6.batch", "batch", "", "CANCELLED", "0:15", "", "", "00:01:00", "3G", "1", "00:01:00", "", "") + "\n" +
+		sacctRow("6.extern", "extern", "", "COMPLETED", "0:0", "", "", "00:01:00", "1G", "1", "00:00:00", "", "") + "\n" +
+		sacctRow("7", "nf-B", "bob", "COMPLETED", "0:0", "1G", "01:00:00", "00:01:00", "", "1", "00:01:00", "bio", "/w/ab/cd") + "\n" + // read on an earlier day
+		sacctRow("8", "interactive", "carol", "COMPLETED", "0:0", "1G", "01:00:00", "00:01:00", "", "1", "00:01:00", "lab", "/home/carol") + "\n" + // not Nextflow's
 		"short|~|line\n\n"
 	rows := siteRows(out, seen)
 	if len(rows) != 1 {

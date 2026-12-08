@@ -14,7 +14,7 @@ title: Limitations
 - Requests are checked with `sbatch --test-only`, which judges a single job. Limits on how
   many jobs you may run or queue are checked against `executor.queueSize`: those of your
   association and the accounts above it, and of the QOS you name or your default one.
-  A partition's QOS is not read. Jobs in use of a QOS are counted from `squeue`, which
+  and of each partition's QOS. Jobs in use of a QOS are counted from `squeue`, which
   shows only your own where `PrivateData` hides others.
 - `explain` suggests memory from Slurm's samples, taken every 30 seconds by default, so a
   short spike may go unmeasured; it then doubles the request.
@@ -23,10 +23,12 @@ title: Limitations
   nf-core/demo 1.0.2, and nf-core/rnaseq 3.26.0 on a two-node test cluster.
   - rnaseq: `preflight` pulls every image `nextflow inspect` lists, including those of
     processes the run will not use (Sentieon, Parabricks). The whole check took 85
-    minutes, nearly all of it pulling.
+    minutes, nearly all of it pulling. `-images reached` pulls only those of processes
+    the dry run reached; it has not been timed on rnaseq.
   - The dry run checks the requests of 14 of rnaseq's processes. Stub outputs are empty
     files, so the pipeline drops every sample after trimming, and the other 53 processes
-    are reported as not reached.
+    are reported as not reached. `preflight` names that place: before
+    `FQ_LINT_AFTER_TRIMMING`, after a `filter` or `join`.
 - A container set in configuration is taken from the dry run, where container engines
   are off. A configuration that chooses the image by `workflow.containerEngine` would be
   resolved for no engine.

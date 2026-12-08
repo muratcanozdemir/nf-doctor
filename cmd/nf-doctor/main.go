@@ -58,6 +58,7 @@ func cli(args []string, stdout, stderr io.Writer) int {
 		fs.IntVar(&o.Attempts, "attempts", 2, "attempts per task whose requests are checked, as retries often ask for more")
 		fs.DurationVar(&o.DryRunTimeout, "dry-run-timeout", 15*time.Minute, "how long the dry run with stubs may take")
 		fs.DurationVar(&o.PullTimeout, "pull-timeout", 10*time.Minute, "how long to wait for each image pull")
+		fs.StringVar(&o.Images, "images", preflight.ImagesAll, "which images to pull: all, or reached (only those of processes the dry run reached)")
 		fs.DurationVar(&o.Wait, "wait", preflight.DefaultWait, "how long to wait for each probe job")
 		if fs.Parse(args[1:]) != nil {
 			return 2
@@ -65,6 +66,10 @@ func cli(args []string, stdout, stderr io.Writer) int {
 		if fs.NArg() > 0 {
 			// Flags after an argument would otherwise be ignored without a word.
 			fmt.Fprintf(stderr, "nf-doctor: preflight takes no arguments, got %q; give the pipeline with -pipeline\n", fs.Args())
+			return 2
+		}
+		if o.Images != preflight.ImagesAll && o.Images != preflight.ImagesReached {
+			fmt.Fprintf(stderr, "nf-doctor: -images is all or reached, not %q\n", o.Images)
 			return 2
 		}
 		ok, err = preflight.Run(o, command.Run, stdout)
@@ -93,6 +98,7 @@ func cli(args []string, stdout, stderr io.Writer) int {
 		fs.SetOutput(stderr)
 		var o explain.UsageOptions
 		fs.BoolVar(&o.JSON, "json", false, "write the summary as JSON")
+		fs.BoolVar(&o.CSV, "csv", false, "write the process table as CSV, for a spreadsheet")
 		fs.IntVar(&o.MinTasks, "min-tasks", 3, "suggest settings only for processes with at least this many successful tasks")
 		fs.BoolVar(&o.Site, "site", false, "read every user's Nextflow jobs from Slurm's accounting instead of logs (for admins)")
 		fs.StringVar(&o.Since, "since", explain.DefaultSince, "with -site: start of the period, as sacct -S takes it")
@@ -104,6 +110,9 @@ func cli(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		switch {
+		case o.JSON && o.CSV:
+			fmt.Fprintln(stderr, "nf-doctor: -json and -csv: choose one")
+			return 2
 		case o.Site && len(logs) > 0:
 			fmt.Fprintf(stderr, "nf-doctor: usage -site reads Slurm's accounting and takes no logs, got %q\n", logs)
 			return 2

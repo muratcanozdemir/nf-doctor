@@ -67,7 +67,7 @@ func TestCheckJobLimits(t *testing.T) {
 	}
 	for _, c := range cases {
 		var out strings.Builder
-		checkJobLimits(Options{}, c.config, c.tasks, runner(c.enforce), func(status, msg string) {
+		checkJobLimits(Options{}, c.config, nil, nil, c.tasks, runner(c.enforce), func(status, msg string) {
 			out.WriteString(status + strings.Repeat(" ", 6-len(status)) + msg + "\n")
 		})
 		for _, w := range c.want {

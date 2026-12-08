@@ -18,7 +18,7 @@ import (
 // pipelineInfo is what Nextflow says about a pipeline in the launch directory.
 type pipelineInfo struct {
 	images    []string
-	inspected map[string]bool   // processes, by simple name, that inspect found a container for
+	inspected map[string]string // image of each process inspect found a container for, by simple name
 	config    map[string]string // flattened configuration
 }
 
@@ -103,29 +103,10 @@ func writable(dir string) bool {
 	return errors.Join(f.Close(), os.Remove(f.Name())) == nil
 }
 
-var nextflowVersion = regexp.MustCompile(`version (\d+\.\d+\.\d+)`)
-
-// knownBugs reports Nextflow defects that this configuration would trigger.
-func knownBugs(config map[string]string, run command.Runner, report func(string, string)) {
-	// https://github.com/nextflow-io/nextflow/issues/6517, fixed in 25.10.1
-	if config["apptainer.enabled"] != "true" || config["apptainer.pullTimeout"] != "" {
-		return
-	}
-	out, err := run(time.Minute, "nextflow", "-version")
-	m := nextflowVersion.FindStringSubmatch(out)
-	switch {
-	case err != nil || m == nil:
-		report("WARN", "could not read the Nextflow version, so known bugs are not checked")
-	case m[1] == "25.10.0":
-		report("FAIL", "Nextflow 25.10.0 crashes when pulling an image unless apptainer.pullTimeout is set "+
-			"(nextflow-io/nextflow#6517). Upgrade to 25.10.1 or later, or set apptainer.pullTimeout = '20 min'.")
-	}
-}
-
 // parseInspect returns the images and the processes inspect found them for.
 // inspect builds processes from the script alone, so a container set in the
 // configuration is not among them.
-func parseInspect(out string) ([]string, map[string]bool, error) {
+func parseInspect(out string) ([]string, map[string]string, error) {
 	// Nextflow may print notices around the JSON.
 	start := strings.Index(out, "{")
 	var doc struct {
@@ -138,15 +119,37 @@ func parseInspect(out string) ([]string, map[string]bool, error) {
 		return nil, nil, fmt.Errorf("reading nextflow inspect output: %w", err)
 	}
 	var images []string
-	found := map[string]bool{}
+	found := map[string]string{}
 	for _, p := range doc.Processes {
 		if p.Container != "" {
 			images = append(images, p.Container)
-			found[simpleName(p.Name)] = true
+			found[simpleName(p.Name)] = p.Container
 		}
 	}
 	slices.Sort(images)
 	return slices.Compact(images), found, nil
+}
+
+// reachedImages keeps the images of the processes the dry run created tasks
+// for, and returns the others, which only processes it did not reach use.
+func reachedImages(info pipelineInfo, d dryRun) (kept, skipped []string) {
+	reached := map[string]bool{}
+	for name := range d.requests {
+		reached[simpleName(name)] = true
+	}
+	for name, image := range info.inspected {
+		if reached[name] {
+			kept = append(kept, image)
+		}
+	}
+	slices.Sort(kept)
+	kept = slices.Compact(kept)
+	for _, image := range info.images {
+		if !slices.Contains(kept, image) {
+			skipped = append(skipped, image)
+		}
+	}
+	return kept, skipped
 }
 
 // simpleName is a process name without the workflows it is called from.

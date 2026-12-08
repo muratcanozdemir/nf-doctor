@@ -39,7 +39,11 @@ type dryRun struct {
 	tasks      int                  // tasks created, counting each once
 	startErr   string               // why the pipeline did not start, if it did not
 	stopErr    string               // why it stopped early, if it did after some tasks
+	dag        string               // the pipeline's graph, in DOT
 }
+
+// maxStops is how many places where the dry run stopped are reported.
+const maxStops = 5
 
 // DefaultNXFOpts bounds the JVMs preflight starts, since it may run on a shared
 // login node: Java would otherwise size its heap at a quarter of the host's
@@ -55,8 +59,8 @@ func nxfOpts() string {
 }
 
 // dryRunReplacer fills in dryrun.config's placeholders.
-func dryRunReplacer(trace, shell string, attempts int) *strings.Replacer {
-	return strings.NewReplacer("TRACE_FILE", trace, "SHELL_FILE", shell, "ATTEMPTS", strconv.Itoa(max(1, attempts)))
+func dryRunReplacer(trace, shell, dag string, attempts int) *strings.Replacer {
+	return strings.NewReplacer("TRACE_FILE", trace, "SHELL_FILE", shell, "DAG_FILE", dag, "ATTEMPTS", strconv.Itoa(max(1, attempts)))
 }
 
 // runDryRun runs the pipeline with -stub-run, locally, with publishing and
@@ -66,10 +70,11 @@ func runDryRun(o Options, dir string, run command.Runner) (dryRun, error) {
 	trace := filepath.Join(dir, "trace.tsv")
 	config := filepath.Join(dir, "dryrun.config")
 	shell := filepath.Join(dir, "dryrun-shell.sh")
+	dag := filepath.Join(dir, "dag.dot")
 	if err := os.WriteFile(shell, []byte(dryRunShell), 0o600); err != nil {
 		return d, err
 	}
-	if err := os.WriteFile(config, []byte(dryRunReplacer(trace, shell, o.Attempts).Replace(dryRunConfig)), 0o600); err != nil {
+	if err := os.WriteFile(config, []byte(dryRunReplacer(trace, shell, dag, o.Attempts).Replace(dryRunConfig)), 0o600); err != nil {
 		return d, err
 	}
 	log := filepath.Join(dir, "nextflow.log")
@@ -105,6 +110,9 @@ func runDryRun(o Options, dir string, run command.Runner) (dryRun, error) {
 		return d, err
 	}
 	d.tasks = countTasks(string(data))
+	if dot, err := os.ReadFile(dag); err == nil {
+		d.dag = string(dot)
+	}
 	// Failed tasks are ignored, so a failed run means the pipeline itself
 	// stopped: its parameters, inputs or code.
 	if runErr != nil {
@@ -396,6 +404,14 @@ func checkRequests(d dryRun, config map[string]string, extra []string, run comma
 	if len(d.unreached) > 0 {
 		report("SKIP", fmt.Sprintf("%d processes created no task in the dry run, so their requests were not checked: %s",
 			len(d.unreached), strings.Join(d.unreached, ", ")))
+		stops := whereItStopped(d.dag, slices.Sorted(maps.Keys(d.requests)), d.noStub, d.unreached)
+		for i, line := range stops {
+			if i == maxStops {
+				report("INFO", fmt.Sprintf("and %d more places where it stopped", len(stops)-maxStops))
+				break
+			}
+			report("INFO", line)
+		}
 	}
 	slices.Sort(partitions)
 	return partitions

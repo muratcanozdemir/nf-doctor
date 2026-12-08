@@ -21,8 +21,10 @@ jobs:
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.15.0
+      - name: Packaging scripts
+        run: python3 -I -m unittest discover -s packaging -p '*_test.py'
       - name: Shell scripts
-        run: shellcheck dev/*.sh dev/e2e/*.sh examples/site/*.sh internal/preflight/probe.sh
+        run: shellcheck dev/*.sh dev/e2e/*.sh examples/site/*.sh internal/preflight/*.sh
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           version: v2.20.4
@@ -38,6 +40,28 @@ jobs:
           .work/venv/bin/nf-doctor version
           .work/venv/bin/pip uninstall -y nf-doctor
           test ! -e .work/venv/bin/nf-doctor
+  fuzz:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # A short run of each parser's fuzz test; go test runs only their seeds.
+      - name: Fuzz the parsers
+        run: |
+          for pkg in slurm explain preflight; do
+            for target in $(grep -ho '^func Fuzz[A-Za-z]*' "internal/$pkg/fuzz_test.go" | cut -d' ' -f2); do
+              go test "./internal/$pkg/" -run '^$' -fuzz "^$target\$" -fuzztime 10s
+            done
+          done
+      - name: Failing inputs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-failures
+          path: internal/*/testdata/fuzz/
+
   bioconda:
     runs-on: ubuntu-latest
     steps:

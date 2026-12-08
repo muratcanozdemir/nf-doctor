@@ -23,6 +23,8 @@ func TestExitStatus(t *testing.T) {
 		{[]string{"explain", "-bogus"}, 2},
 		{[]string{"usage", "no-such-file"}, 2},
 		{[]string{"usage", "-min-tasks", "x"}, 2},
+		{[]string{"preflight", "-work", "/tmp", "-images", "some"}, 2},
+		{[]string{"usage", "-json", "-csv", "a.log"}, 2},
 	} {
 		if got := cli(c.args, io.Discard, io.Discard); got != c.want {
 			t.Errorf("%v: exit %d, want %d", c.args, got, c.want)

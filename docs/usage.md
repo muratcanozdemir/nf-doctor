@@ -20,7 +20,11 @@ There are two ways in, for the two people who act on it:
 ```sh
 nf-doctor usage .nextflow.log .nextflow.log.1 .nextflow.log.2
 nf-doctor usage -json run*/.nextflow.log
+nf-doctor usage -csv run*/.nextflow.log > usage.csv
 ```
+
+`-csv` writes the process table as CSV, for a spreadsheet: the JSON's field names as
+headers, and the suggested setting, if any, in the last column.
 
 ```
 process  tasks  cpus  cpus used  memory   peak    time      longest   idle cpu-h  idle GB-h
@@ -71,7 +75,7 @@ nf-doctor usage -site -user alice,bob -account lab
 | `-since T` `-until T` | The period, as `sacct -S` and `-E` take it. Default `now-7days` to `now`. |
 | `-user a,b` | Only these users. Default: every user. |
 | `-account a,b` | Only these Slurm accounts. |
-| `-json` `-min-tasks N` | As above. |
+| `-json` `-csv` `-min-tasks N` | As above. `-csv` adds a user column. |
 
 The table gains a user column. Totals per user follow, broken down by the work directory
 of their runs, which usually names the project:
@@ -88,7 +92,14 @@ By user, and by the work directory of their runs:
     /shared/alice/wgs/work 1      0.5         5.0
   bob                      1      0.0         0.1
     /scratch/bob/work      1      0.0         0.1
+
+By Slurm account:
+  account  users  tasks  idle cpu-h  idle GB-h
+  lab      1      3      10.5        45.0
+  bio      1      1      0.0         0.1
 ```
+
+The accounts, with their number of users, are in `-json` too, as `accounts`.
 
 Suggestions come as one block per user, ready to send them:
 

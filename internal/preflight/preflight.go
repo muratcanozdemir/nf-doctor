@@ -32,8 +32,15 @@ type Options struct {
 	Account, QOS, ParamsFile           string
 	CPUs                               int
 	Wait, PullTimeout, DryRunTimeout   time.Duration
-	Attempts                           int // attempts per task to check in the dry run
+	Attempts                           int    // attempts per task to check in the dry run
+	Images                             string // which images to pull: ImagesAll or ImagesReached
 }
+
+// Which images -pipeline pulls.
+const (
+	ImagesAll     = "all"     // every image the pipeline names
+	ImagesReached = "reached" // only those of processes the dry run reached
+)
 
 //go:embed probe.sh
 var probe string
@@ -92,11 +99,14 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 	var runOptions, inputs string
 	tasks := 0
 	var config map[string]string
+	var nf *version
 	if o.Pipeline != "" {
 		info, err := inspectPipeline(o, dir, run)
 		if info.config != nil {
 			fmt.Fprintln(w, "nextflow")
-			knownBugs(info.config, run, report)
+			if v, ok := knownBugs(info.config, run, report); ok {
+				nf = &v
+			}
 			checkProfile(info.config, report)
 		}
 		config = info.config
@@ -117,8 +127,19 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 		if d.startErr == "" {
 			inputs = writeInputs(dir, report)
 		}
+		var skippedImages []string
+		if o.Images == ImagesReached && len(d.requests) > 0 {
+			info.images, skippedImages = reachedImages(info, d)
+		}
 		images := withConfigContainers(info, d, info.setting("registry"))
 		fmt.Fprintf(w, "images (pulled on %s, as Nextflow does)\n", host)
+		if o.Images == ImagesReached && len(d.requests) == 0 {
+			report("WARN", "the dry run reached no process, so every image is pulled (-images reached)")
+		}
+		if len(skippedImages) > 0 {
+			report("SKIP", fmt.Sprintf("%d images, used only by processes the dry run did not reach, were not pulled (-images reached): %s",
+				len(skippedImages), strings.Join(skippedImages, ", ")))
+		}
 		if len(images) == 0 {
 			report("INFO", "the pipeline uses no containers")
 		} else {
@@ -146,7 +167,7 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 	}
 	if config == nil || config["process.executor"] == "slurm" {
 		fmt.Fprintln(w, "job limits")
-		checkJobLimits(o, config, tasks, run, report)
+		checkJobLimits(o, config, nf, partitions, tasks, run, report)
 	}
 	for _, p := range partitions {
 		fmt.Fprintf(w, "partition %s\n", p)
@@ -268,7 +289,7 @@ func probeCache(dir string) string {
 func withConfigContainers(info pipelineInfo, d dryRun, registry string) []string {
 	images := slices.Clone(info.images)
 	for process, image := range d.containers {
-		if !info.inspected[simpleName(process)] {
+		if info.inspected[simpleName(process)] == "" {
 			images = append(images, image)
 		}
 	}

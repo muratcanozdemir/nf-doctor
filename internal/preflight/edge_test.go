@@ -205,7 +205,7 @@ func TestCheckJobLimitsEdges(t *testing.T) {
 	}
 	for _, c := range cases {
 		var out strings.Builder
-		checkJobLimits(Options{}, nil, c.tasks, c.run, func(status, msg string) {
+		checkJobLimits(Options{}, nil, nil, nil, c.tasks, c.run, func(status, msg string) {
 			out.WriteString(status + strings.Repeat(" ", 6-len(status)) + msg + "\n")
 		})
 		for _, w := range c.want {
@@ -221,20 +221,63 @@ func TestCheckJobLimitsEdges(t *testing.T) {
 }
 
 func TestQueueSizeEdges(t *testing.T) {
+	old, current := &version{23, 4, 3}, &version{25, 10, 0}
 	for _, c := range []struct {
-		config map[string]string
-		want   int
+		config    map[string]string
+		nf        *version
+		want      int
+		unlimited bool
 	}{
-		{nil, DefaultQueueSize},
-		{map[string]string{"executor.queueSize": "0"}, DefaultQueueSize}, // not a usable size
-		{map[string]string{"executor.queueSize": "-5"}, DefaultQueueSize},
-		{map[string]string{"executor.queueSize": "lots"}, DefaultQueueSize},
-		{map[string]string{"executor.queueSize": "20", "executor.$slurm.queueSize": "7"}, 7},
-		{map[string]string{"executor.queueSize": "20", "executor.$slurm.queueSize": "x"}, 20},
-		{map[string]string{"executor.$local.queueSize": "3"}, DefaultQueueSize}, // another executor's
+		{nil, nil, DefaultQueueSize, false},
+		{map[string]string{"executor.queueSize": "0"}, current, 0, true},             // no limit
+		{map[string]string{"executor.queueSize": "0"}, nil, 0, true},                 // version unknown: as today's
+		{map[string]string{"executor.queueSize": "0"}, old, DefaultQueueSize, false}, // nextflow-io/nextflow#4228
+		{map[string]string{"executor.$slurm.queueSize": "0", "executor.queueSize": "5"}, current, 0, true},
+		{map[string]string{"executor.$slurm.queueSize": "0", "executor.queueSize": "5"}, old, 5, false},
+		{map[string]string{"executor.queueSize": "-5"}, current, DefaultQueueSize, false},
+		{map[string]string{"executor.queueSize": "lots"}, current, DefaultQueueSize, false},
+		{map[string]string{"executor.queueSize": "20", "executor.$slurm.queueSize": "7"}, current, 7, false},
+		{map[string]string{"executor.queueSize": "20", "executor.$slurm.queueSize": "x"}, current, 20, false},
+		{map[string]string{"executor.$local.queueSize": "3"}, current, DefaultQueueSize, false}, // another executor's
 	} {
-		if got, _ := queueSize(c.config); got != c.want {
-			t.Errorf("%v: got %d, want %d", c.config, got, c.want)
+		if got, unlimited, _ := queueSize(c.config, c.nf); got != c.want || unlimited != c.unlimited {
+			t.Errorf("%v on %v: got %d %v, want %d %v", c.config, c.nf, got, unlimited, c.want, c.unlimited)
+		}
+	}
+}
+
+func TestJobLimitsWithoutQueueLimit(t *testing.T) {
+	me, err := user.Current()
+	if err != nil {
+		t.Skip(err)
+	}
+	assoc := "ClusterName=c Account=lab UserName=" + me.Username + "(1) Partition= ID=4\n" +
+		"    Lineage=/lab/0-x/ DefAssoc=Yes\n    MaxSubmitJobs=10(0)\n"
+	run := func(_ time.Duration, name string, args ...string) (string, error) {
+		if name == "scontrol" && args[1] == "config" {
+			return "AccountingStorageEnforce = limits", nil
+		}
+		if name == "scontrol" {
+			return assoc, nil
+		}
+		return "", nil
+	}
+	config := map[string]string{"executor.queueSize": "0"}
+	for _, c := range []struct {
+		tasks int
+		want  string
+	}{
+		{0, "WARN  Slurm takes 10 more queued jobs from you (MaxSubmitJobs of " + me.Username +
+			" in account lab: 10, 0 in use), but Nextflow queues every ready task at once (executor.queueSize = 0, no limit)"},
+		{40, "FAIL  Slurm takes 10 more queued jobs"},
+		{4, "OK    Slurm takes 10 more queued jobs from you"},
+	} {
+		var out strings.Builder
+		checkJobLimits(Options{}, config, &version{25, 10, 0}, nil, c.tasks, run, func(status, msg string) {
+			out.WriteString(status + strings.Repeat(" ", 6-len(status)) + msg + "\n")
+		})
+		if !strings.Contains(out.String(), c.want) {
+			t.Errorf("%d tasks: missing %q in\n%s", c.tasks, c.want, out.String())
 		}
 	}
 }
@@ -317,5 +360,38 @@ func TestAssetsDir(t *testing.T) {
 	t.Setenv("HOME", "/home/u")
 	if got := assetsDir(); got != "/home/u/.nextflow/assets" {
 		t.Error(got)
+	}
+}
+
+func TestPartitionLimits(t *testing.T) {
+	var queried []string
+	run := func(_ time.Duration, name string, args ...string) (string, error) {
+		switch {
+		case name == "scontrol" && args[len(args)-1] == "main":
+			return "PartitionName=main AllowGroups=ALL AllowQos=ALL QoS=pq Nodes=n1", nil
+		case name == "scontrol" && args[len(args)-1] == "short":
+			return "PartitionName=short AllowQos=ALL QoS=N/A Nodes=n1", nil
+		case name == "scontrol":
+			return "", errors.New("exit status 1") // no such partition
+		case name == "sacctmgr":
+			return "|2||||\n", nil // MaxSubmitJobsPerUser=2
+		case name == "squeue":
+			queried = append(queried, strings.Join(args, " "))
+			return "alice|lab|PD\nbob|lab|R\n", nil
+		}
+		return "", nil
+	}
+	l := partitionLimits("main", "alice", "lab", run)
+	if len(l) != 1 || l[0].about != "MaxSubmitJobsPerUser of QOS pq of partition main" || l[0].max != 2 || l[0].used != 1 {
+		t.Errorf("%+v", l)
+	}
+	// Counted by partition, whatever QOS the jobs asked for.
+	if len(queried) != 1 || !strings.Contains(queried[0], "--partition=main") || strings.Contains(queried[0], "--qos") {
+		t.Errorf("squeue %q", queried)
+	}
+	for _, p := range []string{"short", "gone"} {
+		if l := partitionLimits(p, "alice", "lab", run); l != nil {
+			t.Errorf("%s: %+v", p, l)
+		}
 	}
 }

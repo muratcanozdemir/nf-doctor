@@ -1,6 +1,7 @@
 package explain
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"os/user"
@@ -30,6 +31,16 @@ type UserUsage struct {
 	IdleMemGBHrs float64 `json:"idle_memory_gb_hours"`
 	// By the runs' work directories, which usually name the project.
 	Runs []RunUsage `json:"work_dirs"`
+}
+
+// AccountUsage is what the Nextflow jobs of one Slurm account reserved and
+// did not use.
+type AccountUsage struct {
+	Account      string  `json:"account"`
+	Users        int     `json:"users"`
+	Tasks        int     `json:"tasks"`
+	IdleCPUHours float64 `json:"idle_cpu_hours"`
+	IdleMemGBHrs float64 `json:"idle_memory_gb_hours"`
 }
 
 // RunUsage is what one user's jobs in one work directory reserved and did
@@ -82,11 +93,13 @@ func measureSite(o UsageOptions, run command.Runner) (*UsageReport, error) {
 	r := &UsageReport{Site: true, Since: since, Until: until}
 	byKey := map[string]*ProcessUsage{}
 	byRun := map[string]*ProcessUsage{} // user, then the run's work directory
+	byAccount := map[string]*ProcessUsage{}
+	accountUsers := map[string]map[string]bool{}
 	users := map[string]bool{}
 	seen := map[string]bool{} // a job running across midnight is in two days
 	for _, p := range periods(since, until, time.Now()) {
 		args := []string{"-n", "-P", "--delimiter=" + siteDelimiter, "-S", p[0], "-E", p[1],
-			"-o", "JobID,JobName,User,State,ExitCode,ReqMem,Timelimit,Elapsed,MaxRSS,AllocCPUS,TotalCPU,WorkDir"}
+			"-o", "JobID,JobName,User,State,ExitCode,ReqMem,Timelimit,Elapsed,MaxRSS,AllocCPUS,TotalCPU,Account,WorkDir"}
 		if o.Users != "" {
 			args = append(args, "-u", o.Users)
 		} else {
@@ -114,10 +127,18 @@ func measureSite(o UsageOptions, run command.Runner) (*UsageReport, error) {
 				byRun[runKey] = &ProcessUsage{User: x.user, Process: x.workDir}
 			}
 			byRun[runKey].add(x.j, 0)
+			if byAccount[x.account] == nil {
+				byAccount[x.account] = &ProcessUsage{Process: x.account}
+				accountUsers[x.account] = map[string]bool{}
+			}
+			if byAccount[x.account].add(x.j, 0) {
+				accountUsers[x.account][x.user] = true
+			}
 		}
 	}
 	r.Processes = collect(byKey, o.MinTasks)
 	r.Users = perUser(r.Processes, byRun)
+	r.Accounts = perAccount(byAccount, accountUsers)
 	if me, err := user.Current(); err == nil && o.Users == "" && len(users) == 1 && users[me.Username] {
 		r.OnlyCaller = me.Username
 	}
@@ -125,8 +146,8 @@ func measureSite(o UsageOptions, run command.Runner) (*UsageReport, error) {
 }
 
 type siteRow struct {
-	user, process, workDir string
-	j                      job
+	user, process, account, workDir string
+	j                               job
 }
 
 // siteRows reads one sacct answer: Nextflow's jobs not seen before, with the
@@ -136,7 +157,7 @@ func siteRows(out string, seen map[string]bool) []siteRow {
 	index := map[string]int{}
 	for line := range strings.SplitSeq(out, "\n") {
 		f := strings.Split(line, siteDelimiter)
-		if len(f) < 12 {
+		if len(f) < 13 {
 			continue
 		}
 		// Steps (12.batch) carry the memory measurements; their name is the step's.
@@ -157,7 +178,8 @@ func siteRows(out string, seen map[string]bool) []siteRow {
 		cpus, _ := strconv.Atoi(f[9])
 		cpuTime, _ := slurm.Seconds(f[10])
 		index[f[0]] = len(rows)
-		rows = append(rows, siteRow{f[2], process, runWorkDir(strings.Join(f[11:], siteDelimiter)),
+		// WorkDir is last: a path may contain the delimiter.
+		rows = append(rows, siteRow{f[2], process, f[11], runWorkDir(strings.Join(f[12:], siteDelimiter)),
 			job{id: f[0], state: state, exit: f[4], reqMem: f[5], limit: f[6], elapsed: f[7], cpus: cpus, cpuSeconds: cpuTime}})
 	}
 	return rows
@@ -248,6 +270,38 @@ func perUser(processes []ProcessUsage, byRun map[string]*ProcessUsage) []UserUsa
 		return strings.Compare(a.User, b.User)
 	})
 	return list
+}
+
+// perAccount totals each account's jobs, the largest waste first.
+func perAccount(byAccount map[string]*ProcessUsage, users map[string]map[string]bool) []AccountUsage {
+	var list []AccountUsage
+	for name, a := range byAccount {
+		if a.Tasks > 0 {
+			list = append(list, AccountUsage{Account: cmp.Or(name, "none"), Users: len(users[name]), Tasks: a.Tasks,
+				IdleCPUHours: a.IdleCPUHours, IdleMemGBHrs: a.IdleMemGBHrs})
+		}
+	}
+	slices.SortFunc(list, func(a, b AccountUsage) int {
+		if c := -cmpFloat(a.IdleCPUHours+a.IdleMemGBHrs/4, b.IdleCPUHours+b.IdleMemGBHrs/4); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Account, b.Account)
+	})
+	return list
+}
+
+func (r *UsageReport) writeAccounts(w io.Writer) {
+	if len(r.Accounts) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "By Slurm account:")
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "  account\tusers\ttasks\tidle cpu-h\tidle GB-h\t")
+	for _, a := range r.Accounts {
+		fmt.Fprintf(tw, "  %s\t%d\t%d\t%.1f\t%.1f\t\n", a.Account, a.Users, a.Tasks, a.IdleCPUHours, a.IdleMemGBHrs)
+	}
+	_ = tw.Flush() // writes to w; its errors are w's
+	fmt.Fprintln(w)
 }
 
 func (r *UsageReport) writeUsers(w io.Writer) {

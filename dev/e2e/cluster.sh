@@ -108,7 +108,8 @@ tasks)
   sed 's/jobId: [0-9]*;/jobId: 1;/' exit3.log > stale.log
   expect "reused job ID"          2 'another run' -- explain stale
   # Without logs, from accounting: alice sees only her own jobs here, and is told so.
-  expect "usage: site"            0 'alice +MANY' 'By user, and by the work directory' '^ +/shared/alice/e2e.*/work +[0-9]+ ' "Every job found is alice's" -- nf-doctor usage -site -since now-1days
+  expect "usage: site"            0 'alice +MANY' 'By user, and by the work directory' 'By Slurm account:' '^  lab +1 +[0-9]+ ' '^ +/shared/alice/e2e.*/work +[0-9]+ ' "Every job found is alice's" -- nf-doctor usage -site -since now-1days
+  expect "usage: csv"             0 '^user,process,selector,tasks,' '^alice,MANY,MANY,' -- nf-doctor usage -site -since now-1days -csv
   expect "usage: site, one user"  0 'alice +MANY' "!Every job found" -- nf-doctor usage -site -since now-1days -user alice
   echo "Nextflow runs:"; sed 's/^/  /' times.txt
   ;;
@@ -168,6 +169,10 @@ preflight)
   nf good images.nf
   expect "image cached"           0 'already cached' -- preflight -partition main -pipeline images.nf
   expect "cache not writable"     1 'is not writable on this host' -- preflight -partition main -pipeline images.nf -cache "$D/ro"
+  expect "unreached image pulled"  1 'cannot pull nfd.invalid/none:1' -- preflight -partition main -pipeline reached.nf
+  expect "images reached"         2 'SKIP  1 images, used only by processes the dry run did not reach.*nfd.invalid/none:1' \
+                                    'ubuntu-24.04.img runs here' 'stopped before SECOND: what feeds it ran \(FIRST\), but nothing came through filter' \
+                                    -- preflight -partition main -pipeline reached.nf -images reached
   ;;
 
 requests)
@@ -231,6 +236,16 @@ joblimits)
   sbatch --hold -p main --wrap true -o /dev/null >/dev/null; sbatch --hold -p main --wrap true -o /dev/null >/dev/null
   expect "job limits: at the limit" 1 'FAIL  Slurm takes no more queued jobs from you \(MaxSubmitJobs of alice in account lab: 2, 2 in use\)' \
                                       '!queueSize = ' -- preflight -pipeline main.nf -partition main -params-file many.yml
+  scancel --me
+  cd "$D" || exit 1
+  ;;
+
+partitionqos)
+  # Run by ../e2e.sh while partition main's QOS pq lets each user queue 1 job.
+  cd jl || exit 1
+  sbatch --hold -p main --wrap true -o /dev/null >/dev/null
+  expect "job limits: partition QOS" 1 'FAIL  Slurm takes no more queued jobs from you \(MaxSubmitJobsPerUser of QOS pq of partition main: 1, 1 in use\)' \
+                                       -- preflight -pipeline main.nf -partition main -params-file many.yml
   scancel --me
   cd "$D" || exit 1
   ;;

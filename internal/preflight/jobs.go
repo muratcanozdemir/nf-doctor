@@ -2,6 +2,7 @@ package preflight
 
 import (
 	"fmt"
+	"math"
 	"os/user"
 	"regexp"
 	"strconv"
@@ -68,15 +69,16 @@ func parseAssocMgr(out string) []assocRecord {
 	return records
 }
 
-// limitValue reads "5(2)": limit 5, 2 in use. "N(0)" and "" are no limit.
+// limitValue reads "5(2)": limit 5, 2 in use. "N(0)" and "" are no limit,
+// and so is a negative number, which is how sacctmgr is told to remove one.
 func limitValue(s string) (limit, used int, ok bool) {
 	v, rest, _ := strings.Cut(s, "(")
 	limit, err := strconv.Atoi(v)
-	if err != nil {
+	if err != nil || limit < 0 {
 		return 0, 0, false
 	}
 	used, _ = strconv.Atoi(strings.TrimSuffix(rest, ")"))
-	return limit, used, true
+	return limit, max(used, 0), true
 }
 
 // assocLimits are the job-count limits of the user's association in the
@@ -120,6 +122,35 @@ func assocLimits(records []assocRecord, me, account string) ([]jobLimit, string)
 // qosLimits are the job-count limits of a QOS. Jobs in use are counted from
 // squeue, which shows only the user's own jobs where PrivateData hides others.
 func qosLimits(qos, me, account string, run command.Runner) []jobLimit {
+	return qosLimitsOf(qos, "--qos="+qos, "QOS "+qos, me, account, run)
+}
+
+// partitionQOS is the QOS a partition imposes on every job in it, if any.
+func partitionQOS(partition string, run command.Runner) string {
+	out, err := run(30*time.Second, "scontrol", "--oneliner", "show", "partition", partition)
+	if err != nil {
+		return ""
+	}
+	for f := range strings.FieldsSeq(out) {
+		if qos, found := strings.CutPrefix(f, "QoS="); found && qos != "N/A" {
+			return qos
+		}
+	}
+	return ""
+}
+
+// partitionLimits are the job-count limits of a partition's QOS. They count
+// every job in the partition, whatever QOS the job asked for.
+func partitionLimits(partition, me, account string, run command.Runner) []jobLimit {
+	qos := partitionQOS(partition, run)
+	if qos == "" {
+		return nil
+	}
+	return qosLimitsOf(qos, "--partition="+partition, "QOS "+qos+" of partition "+partition, me, account, run)
+}
+
+// qosLimitsOf reads a QOS's limits, counting the jobs squeue's filter selects.
+func qosLimitsOf(qos, filter, name, me, account string, run command.Runner) []jobLimit {
 	out, err := run(30*time.Second, "sacctmgr", "--noheader", "--parsable2", "show", "qos", "where", "name="+qos,
 		"format=MaxJobsPU,MaxSubmitPU,MaxJobsPA,MaxSubmitPA,GrpJobs,GrpSubmit")
 	if err != nil {
@@ -129,7 +160,7 @@ func qosLimits(qos, me, account string, run command.Runner) []jobLimit {
 	if len(f) != 6 {
 		return nil
 	}
-	queue, _ := run(30*time.Second, "squeue", "--noheader", "--qos="+qos, "--format=%u|%a|%t")
+	queue, _ := run(30*time.Second, "squeue", "--noheader", filter, "--format=%u|%a|%t")
 	var userAll, userRun, acctAll, acctRun, all, running int
 	for line := range strings.SplitSeq(queue, "\n") {
 		p := strings.Split(strings.TrimSpace(line), "|")
@@ -160,12 +191,12 @@ func qosLimits(qos, me, account string, run command.Runner) []jobLimit {
 		used   int
 		about  string
 	}{
-		{false, userRun, "MaxJobsPerUser of QOS " + qos},
-		{true, userAll, "MaxSubmitJobsPerUser of QOS " + qos},
-		{false, acctRun, "MaxJobsPerAccount of QOS " + qos},
-		{true, acctAll, "MaxSubmitJobsPerAccount of QOS " + qos},
-		{false, running, "GrpJobs of QOS " + qos + ", shared by its users"},
-		{true, all, "GrpSubmitJobs of QOS " + qos + ", shared by its users"},
+		{false, userRun, "MaxJobsPerUser of " + name},
+		{true, userAll, "MaxSubmitJobsPerUser of " + name},
+		{false, acctRun, "MaxJobsPerAccount of " + name},
+		{true, acctAll, "MaxSubmitJobsPerAccount of " + name},
+		{false, running, "GrpJobs of " + name + ", shared by its users"},
+		{true, all, "GrpSubmitJobs of " + name + ", shared by its users"},
 	} {
 		if n, err := strconv.Atoi(f[i]); err == nil {
 			limits = append(limits, jobLimit{l.submit, n, l.used, l.about})
@@ -180,20 +211,28 @@ func firstLine(s string) string {
 }
 
 // queueSize is how many jobs Nextflow keeps queued at once in this pipeline.
-func queueSize(config map[string]string) (int, string) {
+// 0 means no limit, from Nextflow 23.10.0 on; before, it was ignored
+// (nextflow-io/nextflow#4228). nf is the Nextflow version, if known.
+func queueSize(config map[string]string, nf *version) (n int, unlimited bool, from string) {
 	for _, key := range []string{"executor.$slurm.queueSize", "executor.queueSize"} {
-		if n, err := strconv.Atoi(config[key]); err == nil && n > 0 {
-			return n, key + " = " + config[key]
+		v, err := strconv.Atoi(config[key])
+		switch {
+		case err != nil || v < 0:
+			continue
+		case v > 0:
+			return v, false, key + " = " + config[key]
+		case nf == nil || !nf.before(version{23, 10, 0}):
+			return 0, true, key + " = 0, no limit"
 		}
 	}
-	return DefaultQueueSize, fmt.Sprintf("Nextflow's default executor.queueSize of %d", DefaultQueueSize)
+	return DefaultQueueSize, false, fmt.Sprintf("Nextflow's default executor.queueSize of %d", DefaultQueueSize)
 }
 
 // checkJobLimits compares the jobs Nextflow will queue at once with what Slurm
 // takes from the user. Past a submit limit sbatch refuses the job, and the run
 // stops; past a run limit, jobs wait. tasks is the dry run's number of tasks,
 // 0 if unknown.
-func checkJobLimits(o Options, config map[string]string, tasks int, run command.Runner, report func(string, string)) {
+func checkJobLimits(o Options, config map[string]string, nf *version, partitions []string, tasks int, run command.Runner, report func(string, string)) {
 	enforce, err := run(30*time.Second, "scontrol", "show", "config")
 	if err != nil {
 		report("SKIP", "could not read Slurm's configuration: "+command.OneLine(enforce, err))
@@ -222,11 +261,17 @@ func checkJobLimits(o Options, config map[string]string, tasks int, run command.
 	if qos != "" {
 		limits = append(limits, qosLimits(qos, u.Username, account, run)...)
 	}
+	for _, p := range partitions {
+		limits = append(limits, partitionLimits(p, u.Username, account, run)...)
+	}
 
-	size, sizeFrom := queueSize(config)
+	size, unlimited, sizeFrom := queueSize(config, nf)
 	want, wantFrom := size, sizeFrom
-	if tasks > 0 && tasks < size {
+	if tasks > 0 && (unlimited || tasks < size) {
 		want, wantFrom = tasks, fmt.Sprintf("the pipeline has %d tasks in the dry run", tasks)
+	} else if unlimited {
+		// No limit and no task count: as many as become ready at once.
+		want, wantFrom = math.MaxInt, sizeFrom
 	}
 	tightest := func(submit bool) (jobLimit, bool) {
 		var best jobLimit
@@ -250,11 +295,11 @@ func checkJobLimits(o Options, config map[string]string, tasks int, run command.
 			"sbatch refuses the rest and the run stops. Set executor.queueSize = %d, or less if you run other pipelines at the same time",
 			sub.left(), sub, want, sizeFrom, wantFrom, max(1, sub.left())))
 	case hasSub && want > sub.left():
-		report("WARN", fmt.Sprintf("Slurm takes %d more queued jobs from you (%s), but Nextflow queues up to %d at once (%s): "+
+		report("WARN", fmt.Sprintf("Slurm takes %d more queued jobs from you (%s), but Nextflow queues %s at once (%s): "+
 			"once that many tasks are ready, sbatch refuses the rest and the run stops. Set executor.queueSize = %d",
-			sub.left(), sub, want, sizeFrom, max(1, sub.left())))
+			sub.left(), sub, upTo(want), sizeFrom, max(1, sub.left())))
 	case hasSub:
-		report("OK", fmt.Sprintf("Slurm takes %d more queued jobs from you (%s); Nextflow queues up to %d (%s)", sub.left(), sub, want, wantFrom))
+		report("OK", fmt.Sprintf("Slurm takes %d more queued jobs from you (%s); Nextflow queues %s (%s)", sub.left(), sub, upTo(want), wantFrom))
 	}
 	switch {
 	case hasRun && runL.left() == 0:
@@ -264,6 +309,14 @@ func checkJobLimits(o Options, config map[string]string, tasks int, run command.
 	case !hasSub && !hasRun:
 		report("OK", "no job-count limits apply to you"+qosNote(qos))
 	}
+}
+
+// upTo says how many jobs Nextflow queues at once.
+func upTo(n int) string {
+	if n == math.MaxInt {
+		return "every ready task"
+	}
+	return fmt.Sprintf("up to %d", n)
 }
 
 func qosNote(qos string) string {
