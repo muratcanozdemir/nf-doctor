@@ -169,6 +169,10 @@ preflight)
   nf good images.nf
   expect "image cached"           0 'already cached' -- preflight -partition main -pipeline images.nf
   expect "cache not writable"     1 'is not writable on this host' -- preflight -partition main -pipeline images.nf -cache "$D/ro"
+  expect "unreached image pulled"  1 'cannot pull nfd.invalid/none:1' -- preflight -partition main -pipeline reached.nf
+  expect "images reached"         2 'SKIP  1 images, used only by processes the dry run did not reach.*nfd.invalid/none:1' \
+                                    'ubuntu-24.04.img runs here' 'stopped before SECOND: what feeds it ran \(FIRST\), but nothing came through filter' \
+                                    -- preflight -partition main -pipeline reached.nf -images reached
   ;;
 
 requests)
