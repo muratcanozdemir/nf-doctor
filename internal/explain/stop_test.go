@@ -1,0 +1,64 @@
+package explain
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The shapes of Nextflow 25.10.0's log, as captured on the dev cluster.
+func TestStopReason(t *testing.T) {
+	const at = "Dec-08 13:00:00.000 [main] "
+	for _, c := range []struct{ log, task, message string }{
+		{at + "ERROR nextflow.processor.TaskProcessor - Error executing process > 'T'\n\nCaused by:\n  Missing output file(s) `a` expected by process `T`\n\n", "T", "Missing output file(s)"},
+		{at + "ERROR n.processor.TaskPollingMonitor - Unexpected error while finalizing task 'T' - cause: Failed to create publish directory: /proc/nope\n", "T", "Failed to create publish directory"},
+		{at + "ERROR nextflow.cli.Launcher - Unable to parse config file: '/x/nextflow.config'\n\n", "", "Unable to parse config"},
+		{at + "ERROR nextflow.cli.Launcher - @unknown\nnextflow.exception.WorkflowScriptErrorException: Missing required parameter: --input\n", "", "Missing required parameter"},
+		{at + "ERROR nextflow.cli.Launcher - /no/such.fa\njava.nio.file.NoSuchFileException: /no/such.fa\n", "", "No such file or directory: /no/such.fa"},
+		{at + "ERROR nextflow.extension.OperatorImpl - @unknown\nnextflow.exception.WorkflowScriptErrorException: bad content\n", "", "bad content"},
+		{at + "DEBUG nextflow.cli.Launcher - Operation aborted\nnextflow.exception.AbortOperationException: Unknown configuration profile: 'nope'\n", "", "Unknown configuration profile"},
+		// A hook that fails after the run does not stop it.
+		{at + "ERROR nextflow.script.WorkflowMetadata - Failed to invoke `workflow.onComplete` event handler\n", "", ""},
+		{at + "DEBUG nextflow.script.ScriptRunner - > Execution complete -- Goodbye\n", "", ""},
+	} {
+		task, message := stopReason(c.log)
+		if task != c.task || !strings.Contains(message, c.message) || (c.message == "") != (message == "") {
+			t.Errorf("%q: got %q, %q", c.log, task, message)
+		}
+	}
+}
+
+func TestStopProblemLeavesTaskFailuresToTheirJobs(t *testing.T) {
+	for _, msg := range []string{"", "Process `T` terminated with an error exit status (1)", "Failed to submit process to grid scheduler for execution"} {
+		if p, ok := stopProblem(runLog{stopMessage: msg}, "x"); ok {
+			t.Errorf("%q: %+v", msg, p)
+		}
+	}
+}
+
+func TestTaskAdviceLeavesNotExecutableAlone(t *testing.T) {
+	for exit, want := range map[string]string{"1": "refused access", "126": "could not be executed", "127": "not found"} {
+		dir := t.TempDir()
+		for name, text := range map[string]string{".exitcode": exit, ".command.err": "./f: Permission denied\n"} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		log := filepath.Join(t.TempDir(), "run.log")
+		line := "x [SLURM] submitted process T > jobId: 5; workDir: " + dir + "\n"
+		if err := os.WriteFile(log, []byte(line), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		r, err := Analyze(log, func(_ time.Duration, _ string, _ ...string) (string, error) {
+			return "5|FAILED|" + exit + ":0|1G|01:00:00|00:00:01|n1|x||1|00:00:01|" + dir, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(r.Failures) != 1 || !strings.Contains(r.Failures[0].Cause, want) {
+			t.Errorf("exit %s: %+v", exit, r.Failures)
+		}
+	}
+}

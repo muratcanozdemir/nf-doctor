@@ -7,6 +7,12 @@ title: Diagnoses
 Rules are applied in order, per task. "Reproduced" means the end-to-end suite triggers the
 case on a real cluster; "unit test" means it is only tested with a constructed record.
 
+## Fixes
+
+Where `explain` and `preflight` recognise an error message, they add a fix. The tables
+below say which messages these are. "Reported" means the message is matched as people
+posted it in public help threads and issues, but has not been produced here.
+
 ## Before any task ran
 
 | Symptom | Cause named | Tested |
@@ -14,6 +20,40 @@ case on a real cluster; "unit test" means it is only tested with a constructed r
 | `this.pullTimeout" is null` in the log | [Nextflow 25.10.0 bug](https://github.com/nextflow-io/nextflow/issues/6517) | reproduced |
 | `Failed to pull singularity image` | The image could not be pulled, with Apptainer's reason | reproduced |
 | `sbatch: error:` lines | Slurm rejected the submission | reproduced |
+
+## Nextflow's own errors
+
+When Nextflow stops for a reason that is not a failed job, `explain` quotes it. This
+covers runs that submitted nothing, and tasks whose Slurm job succeeded. `preflight`
+gives the same fixes for what stops its checks.
+
+| Message | Cause named | Tested |
+|---|---|---|
+| `Unknown configuration profile` | No such profile | reproduced |
+| `Unable to parse config file` | Configuration syntax error | reproduced |
+| `is already defined` | Process or workflow defined twice | unit test, text from a real run |
+| `No such variable` or `property` | The code uses an unset variable | unit test, text from a real run |
+| `Missing output file(s)` | A declared output was not written | reproduced |
+| `Path value cannot be null` | Empty value where a file is needed | unit test, text from a real run |
+| `Can't stage file` | An input could not be fetched | unit test, text from a real run |
+| `Failed to create publish directory` | Publish directory not writable | reproduced |
+| missing file | A given file does not exist | reproduced |
+| `PKIX path building failed` | Untrusted TLS certificate | reported |
+| `Could not load nf-core/config` | Institutional profiles not fetched | reported |
+| `Validation of pipeline parameters failed` | Parameter or samplesheet rejected | reported |
+
+Any other error is quoted without a fix.
+
+## Refused submissions
+
+| `sbatch` says | Cause named | Tested |
+|---|---|---|
+| `Invalid account` | Account not accepted | reproduced |
+| `mutually exclusive` | Two memory options | unit test, text from a real `sbatch` |
+| `Invalid qos`, `invalid partition`, `Invalid feature`, `Invalid generic resource` | That setting does not fit the cluster | unit test, text from a real `sbatch` |
+| `node configuration is not available` | No node is large enough | unit test, text from a real `sbatch` |
+| `Account specification required`, `ClusterName needs to be specified` | Account missing; client not configured | reported |
+| `violates accounting/QOS policy` | Over a limit | reported |
 
 ## Task failures
 
@@ -35,6 +75,19 @@ case on a real cluster; "unit test" means it is only tested with a constructed r
 | no `.exitcode` | The job died early | Check node and admin logs | unit test |
 | work directory absent | Removed, or not mounted here | Run where it is mounted | unit test |
 | any other exit code | The tool itself failed | Read its output | reproduced |
+
+A task that exited with an error, other than 126 or 127, is also searched for these in
+the last 40 lines it wrote. The last line that matches names the cause.
+
+| In the task's output | Cause named | Tested |
+|---|---|---|
+| `Permission denied` | Refused access to a file | reproduced |
+| `No space left on device`, `Disk quota exceeded` | Filesystem or quota full | unit test |
+| `Cannot connect to the Docker daemon` | Docker not available on the node | reported |
+| `container creation failed`, `While making image from oci registry` | Container could not be set up | reported |
+| `java.lang.OutOfMemoryError` | Java heap exhausted | reported |
+| `Illegal instruction` | The node's CPU lacks an instruction | reported |
+| `Read-only file system` | Wrote to a read-only location | reported |
 
 ## Jobs not started
 

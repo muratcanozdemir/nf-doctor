@@ -64,6 +64,7 @@ root scontrol update PartitionName=main QOS=pq
 phase partitionqos
 root scontrol update PartitionName=main QOS=
 root sacctmgr -i delete qos pq >/dev/null
+echo "==> failures without a failed job, and config errors"; phase diagnose
 echo "==> examples"
 tar -C "$ROOT" -c examples | docker exec -i $HEAD su - alice -c 'tar -C /shared/alice/e2e -x'
 phase examples

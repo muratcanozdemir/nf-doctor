@@ -18,23 +18,21 @@ Run nf-doctor on a Slurm submit host, as the user who runs the pipeline.
 
 ## With pip or uv
 
-From the release after 0.1.0, each release carries Python wheels of the same static
-binaries, for Linux on x86_64 and aarch64 (glibc or musl). They hold no Python code: the
-binary is installed into the environment's `bin`. Copy the link to the wheel for your
-machine from the [releases page](https://github.com/muratcanozdemir/nf-doctor/releases), then:
+nf-doctor is on [PyPI](https://pypi.org/project/nf-doctor/):
 
 ```sh
-pip install WHEEL_URL              # into the current environment
-uv tool install WHEEL_URL          # or as a tool of its own, on PATH
+pip install nf-doctor              # into the current environment
+uv tool install nf-doctor          # or as a tool of its own, on PATH
 ```
 
-Releases are also published to [PyPI](https://pypi.org/project/nf-doctor/) once that is
-enabled for the project; until the first one is there, use the wheel's link:
+The package holds Python wheels of the same static binaries as the releases, for Linux on
+x86_64 and aarch64 (glibc or musl). They hold no Python code: the binary is installed into
+the environment's `bin`.
 
-```sh
-pip install nf-doctor
-uv tool install nf-doctor
-```
+Each release after 0.1.0 also attaches the wheels. Where PyPI cannot be reached, copy the
+link to the wheel for your machine from the
+[releases page](https://github.com/muratcanozdemir/nf-doctor/releases), or download the
+file, then give `pip install` or `uv tool install` that link or file.
 
 ## With Bioconda
 
@@ -91,4 +89,4 @@ gh attestation verify nf_doctor-*.whl --repo muratcanozdemir/nf-doctor
 
 After each release is published, the workflow downloads the published archive and wheel
 on x86_64 and aarch64, verifies them this way, installs them and checks the version they
-report; and the same from PyPI when it publishes there.
+report; and the same from PyPI.

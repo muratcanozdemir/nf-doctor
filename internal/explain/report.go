@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/muratcanozdemir/nf-doctor/internal/advice"
 	"github.com/muratcanozdemir/nf-doctor/internal/command"
 	"github.com/muratcanozdemir/nf-doctor/internal/slurm"
 )
@@ -51,9 +52,11 @@ type Report struct {
 
 // LaunchProblem is a failure before or outside any task.
 type LaunchProblem struct {
-	Kind    string   `json:"kind"` // nextflow_bug, image_pull or submission_refused
+	// nextflow_bug, image_pull, submission_refused or nextflow_error
+	Kind    string   `json:"kind"`
 	Message string   `json:"message"`
 	Details []string `json:"details,omitempty"`
+	Fix     string   `json:"fix,omitempty"`
 }
 
 // Lost describes a run whose Nextflow process died.
@@ -69,6 +72,7 @@ type Failure struct {
 	Process  string   `json:"process"`
 	Job      string   `json:"job"`
 	Cause    string   `json:"cause"`
+	Fix      string   `json:"fix,omitempty"` // when the cause alone does not say
 	State    string   `json:"slurm_state"`
 	Exit     string   `json:"slurm_exit"`
 	Node     string   `json:"node"`
@@ -139,13 +143,23 @@ func Analyze(logPath string, run command.Runner) (*Report, error) {
 	}
 	for _, image := range slices.Sorted(maps.Keys(log.pullFailed)) {
 		r.Launch = append(r.Launch, LaunchProblem{Kind: "image_pull",
-			Message: fmt.Sprintf("Nextflow could not pull %s on the launch host.", image), Details: []string{log.pullFailed[image]}})
+			Message: fmt.Sprintf("Nextflow could not pull %s on the launch host.", image), Details: []string{log.pullFailed[image]},
+			Fix: "Check the image name, and run apptainer (or singularity) pull on it by hand on that host."})
 	}
 	if len(log.rejected) > 0 {
-		r.Launch = append(r.Launch, LaunchProblem{Kind: "submission_refused",
-			Message: "Slurm rejected a submission. Check the request with `nf-doctor preflight`.", Details: log.rejected})
+		p := LaunchProblem{Kind: "submission_refused",
+			Message: "Slurm rejected a submission. Check the request with `nf-doctor preflight`.", Details: log.rejected}
+		if a, ok := advice.Sbatch(strings.Join(log.rejected, "\n")); ok {
+			p.Fix = a.Fix
+		}
+		r.Launch = append(r.Launch, p)
 	}
 	if len(log.submitted) == 0 {
+		// An error is why there are no submissions, unless something above says so
+		// already or the run used another executor.
+		if p, ok := stopProblem(log, "Nextflow stopped before submitting any job"); ok && len(r.Launch) == 0 && log.otherExec == 0 {
+			r.Launch = append(r.Launch, p)
+		}
 		switch {
 		case len(r.Launch) > 0:
 			r.Result = "failed"
@@ -184,7 +198,14 @@ func Analyze(logPath string, run command.Runner) (*Report, error) {
 		case succeeded:
 			ok = append(ok, a)
 		case failed:
-			f := finding{a, e, cause}
+			f := finding{attempt: a, evidence: e, cause: cause}
+			// What the task itself said is more specific than its exit code, except
+			// for 126 and 127, which already say what went wrong.
+			if a.state == "FAILED" && !slices.Contains([]string{"", "0", "126", "127"}, e.exitFile) {
+				if found, ok := advice.Task(e.errorText); ok {
+					f.cause, f.fix = found.Cause, found.Fix
+				}
+			}
 			if recoveredByRetry(log, attempts, i) {
 				recovered = append(recovered, f)
 				continue
@@ -198,6 +219,17 @@ func Analyze(logPath string, run command.Runner) (*Report, error) {
 	}
 	r.Waiting = waiting(pending, run)
 	r.story(log, failures, recovered)
+	// Nextflow can fail a task whose job succeeded, or that never got one: an
+	// output is missing, an input cannot be staged, publishing fails.
+	if r.StoppedBy == nil && (log.stopTask != "" || log.finished) {
+		what := "Nextflow stopped the run"
+		if log.stopTask != "" {
+			what += " on " + log.stopTask + ", not because its Slurm job failed"
+		}
+		if p, ok := stopProblem(log, what); ok && len(log.rejected) == 0 {
+			r.Launch = append(r.Launch, p)
+		}
+	}
 	r.Suggestions = suggest(append(append([]finding{}, failures...), recovered...), ok)
 
 	stuck := slices.ContainsFunc(r.Waiting, func(w Waiting) bool { return w.NeverStarts })
@@ -218,6 +250,24 @@ func Analyze(logPath string, run command.Runner) (*Report, error) {
 		r.Result = "incomplete"
 	}
 	return r, nil
+}
+
+// stopProblem is the error Nextflow logged, unless it only says that a task or
+// a submission failed, which the jobs and sbatch's message explain better.
+func stopProblem(log runLog, what string) (LaunchProblem, bool) {
+	msg := log.stopMessage
+	if msg == "" || strings.Contains(msg, "terminated with an error exit status") ||
+		strings.Contains(msg, "terminated for an unknown reason") || strings.Contains(msg, "exceeded running time limit") ||
+		strings.Contains(msg, "Failed to submit process") || strings.Contains(msg, "pull singularity image") ||
+		strings.Contains(msg, "pullTimeout") {
+		return LaunchProblem{}, false
+	}
+	p := LaunchProblem{Kind: "nextflow_error", Message: what + ".", Details: []string{msg}}
+	if a, ok := advice.Nextflow(msg); ok {
+		p.Message = what + ": " + a.Cause
+		p.Fix = a.Fix
+	}
+	return p, true
 }
 
 // story sorts the failures: the task the run stopped on, the tasks cancelled
@@ -258,7 +308,7 @@ func (r *Report) story(log runLog, failures, recovered []finding) {
 }
 
 func (f finding) failure() Failure {
-	out := Failure{Task: f.name, Process: f.process(), Job: f.jobID, Cause: f.cause, State: f.state, Exit: f.exit,
+	out := Failure{Task: f.name, Process: f.process(), Job: f.jobID, Cause: f.cause, Fix: f.fix, State: f.state, Exit: f.exit,
 		Node: f.node, WorkDir: f.task.workDir, ExitFile: f.exitFile}
 	if f.stderr != "" {
 		out.Stderr = strings.Split(f.stderr, "\n")

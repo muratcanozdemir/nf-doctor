@@ -19,7 +19,7 @@ var version = "dev"
 const usage = `usage:
   nf-doctor preflight -work DIR [-partition p1,p2] [-cpus N] [-mem 8G] [-time 1:00:00] [-cache DIR]
                       [-account A] [-qos Q]
-                      [-pipeline PATH [-revision R] [-profile NAME] [-params-file FILE]]
+                      [-pipeline PATH [-revision R] [-profile NAME] [-params-file FILE] [-c FILE]...]
   nf-doctor explain [-json] [-bundle FILE.tar.gz] [LOG]   (default .nextflow.log)
   nf-doctor usage [-json] [-min-tasks N] [LOG...]         what your runs used against their requests
   nf-doctor usage -site [-since now-7days] [-until now] [-user u1,u2] [-account a1,a2] [-json] [-min-tasks N]
@@ -55,6 +55,10 @@ func cli(args []string, stdout, stderr io.Writer) int {
 		fs.StringVar(&o.Profile, "profile", "", "Nextflow profile to use with -pipeline")
 		fs.StringVar(&o.Revision, "revision", "", "revision of a pipeline from a repository, as nextflow run -r")
 		fs.StringVar(&o.ParamsFile, "params-file", "", "pipeline parameters for the dry run, as for nextflow run")
+		fs.Func("c", "extra Nextflow configuration file, as nextflow run -c; may be repeated", func(file string) error {
+			o.Configs = append(o.Configs, file)
+			return nil
+		})
 		fs.IntVar(&o.Attempts, "attempts", 2, "attempts per task whose requests are checked, as retries often ask for more")
 		fs.DurationVar(&o.DryRunTimeout, "dry-run-timeout", 15*time.Minute, "how long the dry run with stubs may take")
 		fs.DurationVar(&o.PullTimeout, "pull-timeout", 10*time.Minute, "how long to wait for each image pull")
@@ -66,6 +70,10 @@ func cli(args []string, stdout, stderr io.Writer) int {
 		if fs.NArg() > 0 {
 			// Flags after an argument would otherwise be ignored without a word.
 			fmt.Fprintf(stderr, "nf-doctor: preflight takes no arguments, got %q; give the pipeline with -pipeline\n", fs.Args())
+			return 2
+		}
+		if len(o.Configs) > 0 && o.Pipeline == "" {
+			fmt.Fprintln(stderr, "nf-doctor: -c goes with -pipeline")
 			return 2
 		}
 		if o.Images != preflight.ImagesAll && o.Images != preflight.ImagesReached {

@@ -6,7 +6,7 @@ Early prototype, not yet used on a production site.
 **Documentation: <https://muratcanozdemir.github.io/nf-doctor/>**
 
 ```sh
-go install github.com/muratcanozdemir/nf-doctor/cmd/nf-doctor@latest
+pip install nf-doctor    # or see Install for other ways
 nf-doctor preflight -work /shared/me/work -pipeline main.nf
 nf-doctor explain
 nf-doctor usage .nextflow.log*       # what your runs used; admins: usage -site

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/muratcanozdemir/nf-doctor/internal/advice"
 	"github.com/muratcanozdemir/nf-doctor/internal/command"
 	"github.com/muratcanozdemir/nf-doctor/internal/slurm"
 )
@@ -31,6 +32,7 @@ type Options struct {
 	Pipeline, Profile, Revision        string
 	Account, QOS, ParamsFile           string
 	CPUs                               int
+	Configs                            []string // extra configuration files, as nextflow run -c
 	Wait, PullTimeout, DryRunTimeout   time.Duration
 	Attempts                           int    // attempts per task to check in the dry run
 	Images                             string // which images to pull: ImagesAll or ImagesReached
@@ -100,19 +102,36 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 	tasks := 0
 	var config map[string]string
 	var nf *version
-	if o.Pipeline != "" {
-		info, err := inspectPipeline(o, dir, run)
+	// A pipeline Nextflow cannot load is a finding; the site is still checked.
+	pipeline := o.Pipeline != ""
+	var info pipelineInfo
+	if pipeline {
+		info, err = inspectPipeline(o, dir, run)
 		if info.config != nil {
 			fmt.Fprintln(w, "nextflow")
 			if v, ok := knownBugs(info.config, run, report); ok {
 				nf = &v
 			}
 			checkProfile(info.config, report)
+			checkUnits(info.config, report)
 		}
 		config = info.config
 		if err != nil {
-			return false, err
+			message, found := loadError(err)
+			if !found {
+				return false, err
+			}
+			if config == nil {
+				fmt.Fprintln(w, "nextflow")
+			}
+			report("FAIL", "Nextflow cannot load the pipeline: "+message)
+			if a, ok := advice.Nextflow(message); ok {
+				report("FIX", a.Fix)
+			}
+			pipeline = false
 		}
+	}
+	if pipeline {
 		runOptions = info.setting("runOptions")
 		if o.Cache, err = cacheDir(o.Cache, info, work); err != nil {
 			return false, err
@@ -187,6 +206,9 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 			return false, errors.New("sbatch is not on PATH: run this on a Slurm submit host")
 		} else if err != nil {
 			report("FAIL", "scheduler rejects the request: "+command.OneLine(out, err))
+			if a, ok := advice.Sbatch(out); ok {
+				report("FIX", a.Fix)
+			}
 		} else {
 			report("OK", "scheduler accepts the request: "+command.OneLine(out, nil))
 		}

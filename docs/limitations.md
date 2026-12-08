@@ -13,8 +13,8 @@ title: Limitations
   from the stubs' empty files.
 - Requests are checked with `sbatch --test-only`, which judges a single job. Limits on how
   many jobs you may run or queue are checked against `executor.queueSize`: those of your
-  association and the accounts above it, and of the QOS you name or your default one.
-  and of each partition's QOS. Jobs in use of a QOS are counted from `squeue`, which
+  association and the accounts above it, of the QOS you name or your default one, and
+  of each partition's QOS. Jobs in use of a QOS are counted from `squeue`, which
   shows only your own where `PrivateData` hides others.
 - `explain` suggests memory from Slurm's samples, taken every 30 seconds by default, so a
   short spike may go unmeasured; it then doubles the request.
