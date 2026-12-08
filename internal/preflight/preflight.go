@@ -32,8 +32,15 @@ type Options struct {
 	Account, QOS, ParamsFile           string
 	CPUs                               int
 	Wait, PullTimeout, DryRunTimeout   time.Duration
-	Attempts                           int // attempts per task to check in the dry run
+	Attempts                           int    // attempts per task to check in the dry run
+	Images                             string // which images to pull: ImagesAll or ImagesReached
 }
+
+// Which images -pipeline pulls.
+const (
+	ImagesAll     = "all"     // every image the pipeline names
+	ImagesReached = "reached" // only those of processes the dry run reached
+)
 
 //go:embed probe.sh
 var probe string
@@ -120,8 +127,19 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 		if d.startErr == "" {
 			inputs = writeInputs(dir, report)
 		}
+		var skippedImages []string
+		if o.Images == ImagesReached && len(d.requests) > 0 {
+			info.images, skippedImages = reachedImages(info, d)
+		}
 		images := withConfigContainers(info, d, info.setting("registry"))
 		fmt.Fprintf(w, "images (pulled on %s, as Nextflow does)\n", host)
+		if o.Images == ImagesReached && len(d.requests) == 0 {
+			report("WARN", "the dry run reached no process, so every image is pulled (-images reached)")
+		}
+		if len(skippedImages) > 0 {
+			report("SKIP", fmt.Sprintf("%d images, used only by processes the dry run did not reach, were not pulled (-images reached): %s",
+				len(skippedImages), strings.Join(skippedImages, ", ")))
+		}
 		if len(images) == 0 {
 			report("INFO", "the pipeline uses no containers")
 		} else {
@@ -271,7 +289,7 @@ func probeCache(dir string) string {
 func withConfigContainers(info pipelineInfo, d dryRun, registry string) []string {
 	images := slices.Clone(info.images)
 	for process, image := range d.containers {
-		if !info.inspected[simpleName(process)] {
+		if info.inspected[simpleName(process)] == "" {
 			images = append(images, image)
 		}
 	}

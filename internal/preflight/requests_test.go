@@ -250,7 +250,7 @@ func TestResourceLimitsCapTheRequest(t *testing.T) {
 }
 
 func TestConfigContainersAreAdded(t *testing.T) {
-	info := pipelineInfo{images: []string{"quay.io/fastqc:1"}, inspected: map[string]bool{"FASTQC": true}}
+	info := pipelineInfo{images: []string{"quay.io/fastqc:1"}, inspected: map[string]string{"FASTQC": "quay.io/fastqc:1"}}
 	d := dryRun{containers: map[string]string{
 		"NFCORE_X:FASTQC": "biocontainers/fastqc:1", // the engine-less form of a module's image: ignored
 		"NFCORE_X:CUSTOM": "from-config:2",          // set only in config: added
@@ -292,5 +292,26 @@ func TestNXFOpts(t *testing.T) {
 	t.Setenv("NXF_OPTS", "-Xmx8g")
 	if got := nxfOpts(); got != "NXF_OPTS=-Xmx8g" {
 		t.Error(got)
+	}
+}
+
+func TestReachedImages(t *testing.T) {
+	info := pipelineInfo{
+		images: []string{"a:1", "b:1", "shared:1", "unused:1"},
+		inspected: map[string]string{
+			"FASTQC": "a:1", "TRIM": "b:1", "ALIGN": "shared:1", "SORT": "shared:1", "SENTIEON": "unused:1",
+		},
+	}
+	d := dryRun{requests: map[string][]request{
+		"NFCORE_X:QC:FASTQC": {{}}, // matched by its simple name
+		"NFCORE_X:SORT":      {{}}, // shares its image with ALIGN, not reached
+	}}
+	kept, skipped := reachedImages(info, d)
+	if !slices.Equal(kept, []string{"a:1", "shared:1"}) || !slices.Equal(skipped, []string{"b:1", "unused:1"}) {
+		t.Errorf("kept %v, skipped %v", kept, skipped)
+	}
+	// Nothing reached: everything skipped (the caller pulls all instead).
+	if kept, skipped := reachedImages(info, dryRun{}); kept != nil || len(skipped) != 4 {
+		t.Errorf("kept %v, skipped %v", kept, skipped)
 	}
 }

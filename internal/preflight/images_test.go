@@ -107,7 +107,7 @@ func TestInspectFailures(t *testing.T) {
 
 func TestParseInspectNames(t *testing.T) {
 	images, found, err := parseInspect(`notice {"processes":[{"name":"NFCORE_X:FASTQC","container":"q/f:1"},{"name":"B","container":""}]}`)
-	if err != nil || !slices.Equal(images, []string{"q/f:1"}) || !found["FASTQC"] || found["B"] {
+	if err != nil || !slices.Equal(images, []string{"q/f:1"}) || found["FASTQC"] != "q/f:1" || found["B"] != "" {
 		t.Errorf("%v %v %v", images, found, err)
 	}
 }
@@ -140,5 +140,44 @@ func TestInspectStaysInScratch(t *testing.T) {
 	}
 	if strings.Contains(config, "-r ") { // nextflow config has no -r
 		t.Error(config)
+	}
+}
+
+func TestRunWithReachedImages(t *testing.T) {
+	for _, c := range []struct {
+		trace string
+		want  []string
+	}{
+		{traceHeader + "W:A\tnfd|stub|\t1\t1\t-\t-\t-\t-\n", []string{
+			"pulled a:1", "!pulled b:1", "SKIP  1 images, used only by processes the dry run did not reach, were not pulled (-images reached): b:1"}},
+		// The dry run reached nothing: every image is pulled, with a warning.
+		{traceHeader, []string{"WARN  the dry run reached no process, so every image is pulled", "pulled a:1", "pulled b:1"}},
+	} {
+		f := &fakeSlurm{probe: "OK|fine\n", trace: c.trace}
+		run := func(timeout time.Duration, name string, args ...string) (string, error) {
+			switch {
+			case name == "env" && slices.Contains(args, "config"):
+				return "apptainer.enabled = true\napptainer.pullTimeout = '5 min'\nprocess.executor = 'slurm'", nil
+			case name == "env" && slices.Contains(args, "inspect"):
+				return `{"processes":[{"name":"A","container":"a:1"},{"name":"B","container":"b:1"}]}`, nil
+			case name == "apptainer":
+				return "", nil
+			}
+			return f.run(timeout, name, args...)
+		}
+		var out strings.Builder
+		// Images not pulled make the check incomplete.
+		if _, err := Run(Options{Work: t.TempDir(), Partitions: "main", Pipeline: "main.nf", Images: ImagesReached}, run, &out); err != nil && !errors.Is(err, ErrIncomplete) {
+			t.Fatal(err)
+		}
+		for _, w := range c.want {
+			if neg, found := strings.CutPrefix(w, "!"); found {
+				if strings.Contains(out.String(), neg) {
+					t.Errorf("unwanted %q in\n%s", neg, out.String())
+				}
+			} else if !strings.Contains(out.String(), w) {
+				t.Errorf("missing %q in\n%s", w, out.String())
+			}
+		}
 	}
 }

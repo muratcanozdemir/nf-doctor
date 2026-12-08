@@ -58,6 +58,7 @@ func cli(args []string, stdout, stderr io.Writer) int {
 		fs.IntVar(&o.Attempts, "attempts", 2, "attempts per task whose requests are checked, as retries often ask for more")
 		fs.DurationVar(&o.DryRunTimeout, "dry-run-timeout", 15*time.Minute, "how long the dry run with stubs may take")
 		fs.DurationVar(&o.PullTimeout, "pull-timeout", 10*time.Minute, "how long to wait for each image pull")
+		fs.StringVar(&o.Images, "images", preflight.ImagesAll, "which images to pull: all, or reached (only those of processes the dry run reached)")
 		fs.DurationVar(&o.Wait, "wait", preflight.DefaultWait, "how long to wait for each probe job")
 		if fs.Parse(args[1:]) != nil {
 			return 2
@@ -65,6 +66,10 @@ func cli(args []string, stdout, stderr io.Writer) int {
 		if fs.NArg() > 0 {
 			// Flags after an argument would otherwise be ignored without a word.
 			fmt.Fprintf(stderr, "nf-doctor: preflight takes no arguments, got %q; give the pipeline with -pipeline\n", fs.Args())
+			return 2
+		}
+		if o.Images != preflight.ImagesAll && o.Images != preflight.ImagesReached {
+			fmt.Fprintf(stderr, "nf-doctor: -images is all or reached, not %q\n", o.Images)
 			return 2
 		}
 		ok, err = preflight.Run(o, command.Run, stdout)
