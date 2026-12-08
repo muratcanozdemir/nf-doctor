@@ -56,6 +56,10 @@ Merging the release pull request runs the `release` workflow:
 4. The wheels attached to the release are published to PyPI, when enabled (below).
 5. On x86_64 and aarch64 runners, the published archive and wheel, and the PyPI package,
    are downloaded, verified with `gh attestation verify`, installed and run.
+6. A pull request raises the Spack package and the EasyBuild easyconfig to the release,
+   with the sha256 of the tag's source tarball (`packaging/bump.py`). GitHub starts no
+   workflow for a pull request a workflow opened: close and reopen it to run CI, whose
+   `spack` and `easybuild` jobs build the release.
 
 ### Enabling PyPI
 

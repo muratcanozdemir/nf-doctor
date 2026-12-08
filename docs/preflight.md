@@ -25,6 +25,7 @@ Run it from the pipeline's launch directory, so that `nextflow.config` is picked
 | `-cache DIR` | Image cache. Default: configuration, then `NXF_APPTAINER_CACHEDIR` (or the Singularity one), then `work/singularity`. |
 | `-wait 2m` | How long to wait for each probe job. |
 | `-pull-timeout 10m` | How long to wait for each image pull. |
+| `-images reached` | Pull only the images of processes the dry run reached. Default `all`. |
 
 ## What it checks
 
@@ -47,8 +48,8 @@ partition, is a `SKIP` with the reason.
 **Job limits.** Nextflow keeps up to `executor.queueSize` jobs queued at once (100 by
 default). Slurm may take fewer from you: `MaxSubmitJobs` and `GrpSubmitJobs` of your
 association and the accounts above it, and the per-user, per-account and group limits of
-the QOS (`-qos`, or your default). Past such a limit `sbatch` refuses the job, and the run
-stops:
+the QOS (`-qos`, or your default) and of each partition's QOS, which applies to every job
+in the partition. Past such a limit `sbatch` refuses the job, and the run stops:
 
 ```
 FAIL  Slurm takes 5 more queued jobs from you (MaxSubmitJobs of alice in account lab: 5,
@@ -59,13 +60,15 @@ FAIL  Slurm takes 5 more queued jobs from you (MaxSubmitJobs of alice in account
 ```
 
 With `-pipeline` this is a `FAIL` when the dry run has more tasks than Slurm takes, and
-`OK` when it has fewer; without, a `WARN`. Limits on running jobs (`MaxJobs`, `GrpJobs`,
+`OK` when it has fewer; without, a `WARN`. `executor.queueSize = 0` means no limit from
+Nextflow 23.10.0 on: every ready task is queued at once. Limits on running jobs (`MaxJobs`, `GrpJobs`,
 `MaxJobsPerUser`) only make jobs wait, and are reported as `INFO`. Only checked where
 Slurm enforces limits (`AccountingStorageEnforce` includes `limits`).
 
 **Pipeline** (with `-pipeline`):
 
-- Known Nextflow bugs that your configuration would trigger.
+- Known Nextflow bugs that your version and configuration would trigger: see
+  [below](#known-nextflow-bugs).
 - A test profile left on: nf-core test profiles name themselves in
   `params.config_profile_name`, use test data and often cap resources. A `WARN`.
 - **Each process's request.** See below.
@@ -94,6 +97,9 @@ Slurm enforces limits (`AccountingStorageEnforce` includes `limits`).
   reads only the pipeline's scripts, and from the dry run for containers set only in
   configuration. A name without a registry gets `apptainer.registry` (or
   `singularity.registry`) in front, as Nextflow does: nf-core sets it to `quay.io`.
+  `nextflow inspect` lists the images of every process the pipeline includes, used by
+  this run or not. With `-images reached`, only those of processes the dry run reached
+  are pulled, and the others are listed as `SKIP`; if it reached none, all are pulled.
 - On a compute node, each image must run `/bin/bash`, which Nextflow uses to start tasks.
   Configured `runOptions` apply.
 
@@ -136,9 +142,35 @@ The dry run is kept apart from your run:
   `nextflow config` and `nextflow inspect` too.
 
 What it cannot reach, it says: a process without a stub creates no output files, so
-processes that need them create no tasks, and are listed as `SKIP`. If the pipeline
+processes that need them create no tasks, and are listed as `SKIP`. From the pipeline's
+graph it then names where the run stopped: the processes not reached whose feeding
+processes all ran. Stub outputs are empty files, so a pipeline that checks their content
+drops them, and the operators on the way that can drop items are named. On
+nf-core/rnaseq 3.26.0:
+
+```
+INFO  the dry run stopped before FQ_LINT_AFTER_TRIMMING: what feeds it ran (TRIMGALORE),
+      but nothing came through filter or join. Stub outputs are empty files, and a
+      pipeline that checks their content, such as a read count, drops them there
+```
+
+The processes after that one are not listed again: they only wait on it. If the pipeline
 cannot start, for example because an input is missing, that is a `FAIL` with Nextflow's
 message; give it the parameters you will use with `-params-file`.
+
+## Known Nextflow bugs
+
+`preflight` reads `nextflow -version` and reports these where your version and
+configuration meet them. Each was checked against Nextflow's changelog and issue, and
+those that touch `preflight` on the test cluster.
+
+| Versions | Bug | When | Reported as |
+|---|---|---|---|
+| 25.10.0 | Apptainer image pulls crash ([#6517](https://github.com/nextflow-io/nextflow/issues/6517)). Fixed in 25.10.1. | Apptainer on and `apptainer.pullTimeout` not set | `FAIL` |
+| 24.09.1-edge to 24.10.4 | A stub run stops at the first process without a stub ([#5456](https://github.com/nextflow-io/nextflow/issues/5456)), so the dry run gets less far. Fixed in 24.10.5. | Always | `WARN` |
+| Before 23.10.0 | `executor.queueSize = 0` is ignored and 100 is used ([#4228](https://github.com/nextflow-io/nextflow/issues/4228)). | `queueSize` set to 0 | `INFO`, and the job-limit check uses 100 |
+
+When the version cannot be read, that is a `WARN`, and no bug is checked.
 
 ## Reading the result
 
