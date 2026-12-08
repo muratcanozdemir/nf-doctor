@@ -60,7 +60,7 @@ func FuzzParseTrace(f *testing.F) {
 	addFile(f, "testdata/capped.tsv")
 	f.Add(traceHeader + "W:A\tnfd|stub|\t1\t1\t-\t-\t-\t-\n")
 	f.Add("")
-	f.Fuzz(func(t *testing.T, text string) {
+	f.Fuzz(func(_ *testing.T, text string) {
 		requests, _, _, err := parseTrace(text)
 		if err != nil {
 			return
@@ -125,7 +125,7 @@ func FuzzParseConfig(f *testing.F) {
 	f.Add("apptainer.enabled = true\napptainer.pullTimeout = '5 min'\nexecutor.$slurm.queueSize = 0\n")
 	f.Add("process {\n   executor = 'slurm'\n}\n")
 	f.Add("a = \"x\ny = '")
-	f.Fuzz(func(t *testing.T, out string) {
+	f.Fuzz(func(_ *testing.T, out string) {
 		config := parseConfig(out)
 		queueSize(config, nil)
 		queueSize(config, &version{23, 4, 0})

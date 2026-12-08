@@ -78,7 +78,7 @@ func TestKnownBugs(t *testing.T) {
 	run := func(time.Duration, string, ...string) (string, error) {
 		return "command not found", errors.New("exit status 127")
 	}
-	if _, ok := knownBugs(parseConfig(enabled), run, func(status, msg string) { got = append(got, status) }); ok || strings.Join(got, ",") != "WARN" {
+	if _, ok := knownBugs(parseConfig(enabled), run, func(status, _ string) { got = append(got, status) }); ok || strings.Join(got, ",") != "WARN" {
 		t.Errorf("%v %q", ok, got)
 	}
 }

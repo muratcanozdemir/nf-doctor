@@ -14,7 +14,7 @@ func FuzzParseLog(f *testing.F) {
 		}
 	}
 	f.Add("")
-	f.Fuzz(func(t *testing.T, text string) {
+	f.Fuzz(func(_ *testing.T, text string) {
 		parseLog(text) // must not panic
 	})
 }
