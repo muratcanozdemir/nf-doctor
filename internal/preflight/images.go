@@ -103,25 +103,6 @@ func writable(dir string) bool {
 	return errors.Join(f.Close(), os.Remove(f.Name())) == nil
 }
 
-var nextflowVersion = regexp.MustCompile(`version (\d+\.\d+\.\d+)`)
-
-// knownBugs reports Nextflow defects that this configuration would trigger.
-func knownBugs(config map[string]string, run command.Runner, report func(string, string)) {
-	// https://github.com/nextflow-io/nextflow/issues/6517, fixed in 25.10.1
-	if config["apptainer.enabled"] != "true" || config["apptainer.pullTimeout"] != "" {
-		return
-	}
-	out, err := run(time.Minute, "nextflow", "-version")
-	m := nextflowVersion.FindStringSubmatch(out)
-	switch {
-	case err != nil || m == nil:
-		report("WARN", "could not read the Nextflow version, so known bugs are not checked")
-	case m[1] == "25.10.0":
-		report("FAIL", "Nextflow 25.10.0 crashes when pulling an image unless apptainer.pullTimeout is set "+
-			"(nextflow-io/nextflow#6517). Upgrade to 25.10.1 or later, or set apptainer.pullTimeout = '20 min'.")
-	}
-}
-
 // parseInspect returns the images and the processes inspect found them for.
 // inspect builds processes from the script alone, so a container set in the
 // configuration is not among them.

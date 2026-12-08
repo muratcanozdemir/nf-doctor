@@ -2,6 +2,7 @@ package preflight
 
 import (
 	"fmt"
+	"math"
 	"os/user"
 	"regexp"
 	"strconv"
@@ -180,20 +181,28 @@ func firstLine(s string) string {
 }
 
 // queueSize is how many jobs Nextflow keeps queued at once in this pipeline.
-func queueSize(config map[string]string) (int, string) {
+// 0 means no limit, from Nextflow 23.10.0 on; before, it was ignored
+// (nextflow-io/nextflow#4228). nf is the Nextflow version, if known.
+func queueSize(config map[string]string, nf *version) (n int, unlimited bool, from string) {
 	for _, key := range []string{"executor.$slurm.queueSize", "executor.queueSize"} {
-		if n, err := strconv.Atoi(config[key]); err == nil && n > 0 {
-			return n, key + " = " + config[key]
+		v, err := strconv.Atoi(config[key])
+		switch {
+		case err != nil || v < 0:
+			continue
+		case v > 0:
+			return v, false, key + " = " + config[key]
+		case nf == nil || !nf.before(version{23, 10, 0}):
+			return 0, true, key + " = 0, no limit"
 		}
 	}
-	return DefaultQueueSize, fmt.Sprintf("Nextflow's default executor.queueSize of %d", DefaultQueueSize)
+	return DefaultQueueSize, false, fmt.Sprintf("Nextflow's default executor.queueSize of %d", DefaultQueueSize)
 }
 
 // checkJobLimits compares the jobs Nextflow will queue at once with what Slurm
 // takes from the user. Past a submit limit sbatch refuses the job, and the run
 // stops; past a run limit, jobs wait. tasks is the dry run's number of tasks,
 // 0 if unknown.
-func checkJobLimits(o Options, config map[string]string, tasks int, run command.Runner, report func(string, string)) {
+func checkJobLimits(o Options, config map[string]string, nf *version, tasks int, run command.Runner, report func(string, string)) {
 	enforce, err := run(30*time.Second, "scontrol", "show", "config")
 	if err != nil {
 		report("SKIP", "could not read Slurm's configuration: "+command.OneLine(enforce, err))
@@ -223,10 +232,13 @@ func checkJobLimits(o Options, config map[string]string, tasks int, run command.
 		limits = append(limits, qosLimits(qos, u.Username, account, run)...)
 	}
 
-	size, sizeFrom := queueSize(config)
+	size, unlimited, sizeFrom := queueSize(config, nf)
 	want, wantFrom := size, sizeFrom
-	if tasks > 0 && tasks < size {
+	if tasks > 0 && (unlimited || tasks < size) {
 		want, wantFrom = tasks, fmt.Sprintf("the pipeline has %d tasks in the dry run", tasks)
+	} else if unlimited {
+		// No limit and no task count: as many as become ready at once.
+		want, wantFrom = math.MaxInt, sizeFrom
 	}
 	tightest := func(submit bool) (jobLimit, bool) {
 		var best jobLimit
@@ -250,11 +262,11 @@ func checkJobLimits(o Options, config map[string]string, tasks int, run command.
 			"sbatch refuses the rest and the run stops. Set executor.queueSize = %d, or less if you run other pipelines at the same time",
 			sub.left(), sub, want, sizeFrom, wantFrom, max(1, sub.left())))
 	case hasSub && want > sub.left():
-		report("WARN", fmt.Sprintf("Slurm takes %d more queued jobs from you (%s), but Nextflow queues up to %d at once (%s): "+
+		report("WARN", fmt.Sprintf("Slurm takes %d more queued jobs from you (%s), but Nextflow queues %s at once (%s): "+
 			"once that many tasks are ready, sbatch refuses the rest and the run stops. Set executor.queueSize = %d",
-			sub.left(), sub, want, sizeFrom, max(1, sub.left())))
+			sub.left(), sub, upTo(want), sizeFrom, max(1, sub.left())))
 	case hasSub:
-		report("OK", fmt.Sprintf("Slurm takes %d more queued jobs from you (%s); Nextflow queues up to %d (%s)", sub.left(), sub, want, wantFrom))
+		report("OK", fmt.Sprintf("Slurm takes %d more queued jobs from you (%s); Nextflow queues %s (%s)", sub.left(), sub, upTo(want), wantFrom))
 	}
 	switch {
 	case hasRun && runL.left() == 0:
@@ -264,6 +276,14 @@ func checkJobLimits(o Options, config map[string]string, tasks int, run command.
 	case !hasSub && !hasRun:
 		report("OK", "no job-count limits apply to you"+qosNote(qos))
 	}
+}
+
+// upTo says how many jobs Nextflow queues at once.
+func upTo(n int) string {
+	if n == math.MaxInt {
+		return "every ready task"
+	}
+	return fmt.Sprintf("up to %d", n)
 }
 
 func qosNote(qos string) string {

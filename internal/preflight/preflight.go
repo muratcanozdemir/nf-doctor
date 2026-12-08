@@ -92,11 +92,14 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 	var runOptions, inputs string
 	tasks := 0
 	var config map[string]string
+	var nf *version
 	if o.Pipeline != "" {
 		info, err := inspectPipeline(o, dir, run)
 		if info.config != nil {
 			fmt.Fprintln(w, "nextflow")
-			knownBugs(info.config, run, report)
+			if v, ok := knownBugs(info.config, run, report); ok {
+				nf = &v
+			}
 			checkProfile(info.config, report)
 		}
 		config = info.config
@@ -146,7 +149,7 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 	}
 	if config == nil || config["process.executor"] == "slurm" {
 		fmt.Fprintln(w, "job limits")
-		checkJobLimits(o, config, tasks, run, report)
+		checkJobLimits(o, config, nf, tasks, run, report)
 	}
 	for _, p := range partitions {
 		fmt.Fprintf(w, "partition %s\n", p)

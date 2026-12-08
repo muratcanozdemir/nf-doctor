@@ -1,6 +1,7 @@
 package preflight
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -39,21 +40,68 @@ func TestKnownBugs(t *testing.T) {
 	enabled := "apptainer.enabled = true\n"
 	for _, c := range []struct {
 		version, config string
-		want            bool
+		want            string // the issue reported, "" for none
 	}{
-		{"25.10.0", enabled, true},
-		{"25.10.1", enabled, false},
-		{"25.10.0", enabled + "apptainer.pullTimeout = '5 min'\n", false},
-		{"25.10.0", "singularity.enabled = true\n", false},
+		// nextflow-io/nextflow#6517: 25.10.0 only, Apptainer without pullTimeout.
+		{"25.10.0", enabled, "FAIL #6517"},
+		{"25.10.1", enabled, ""},
+		{"25.04.8", enabled, ""},
+		{"25.10.0", enabled + "apptainer.pullTimeout = '5 min'\n", ""},
+		{"25.10.0", "singularity.enabled = true\n", ""},
+		// nextflow-io/nextflow#5456: stub runs from 24.09.1-edge to 24.10.4.
+		{"24.10.4", "", "WARN #5456"},
+		{"24.10.0", "", "WARN #5456"},
+		{"24.09.1", "", "WARN #5456"},
+		{"24.09.0", "", ""},
+		{"24.10.5", "", ""},
+		{"24.04.4", "", ""},
+		// nextflow-io/nextflow#4228: queueSize = 0 ignored before 23.09.0-edge.
+		{"23.04.3", "executor.queueSize = 0\n", "INFO #4228"},
+		{"23.04.3", "executor.$slurm.queueSize = 0\n", "INFO #4228"},
+		{"23.04.3", "executor.queueSize = 10\n", ""},
+		{"23.10.0", "executor.queueSize = 0\n", ""},
 	} {
 		run := func(time.Duration, string, ...string) (string, error) {
 			return "      version " + c.version + " build 1", nil
 		}
-		failed := false
-		knownBugs(parseConfig(c.config), run, func(status, _ string) { failed = failed || status == "FAIL" })
-		if failed != c.want {
-			t.Errorf("%s %q: failed=%v", c.version, c.config, failed)
+		var got []string
+		v, ok := knownBugs(parseConfig(c.config), run, func(status, msg string) {
+			_, issue, _ := strings.Cut(msg, "nextflow-io/nextflow")
+			got = append(got, status+" "+strings.TrimSuffix(issue, ")"))
+		})
+		if strings.Join(got, ",") != c.want || !ok || v.String() != c.version {
+			t.Errorf("%s %q: got %q (%v %v), want %q", c.version, c.config, got, v, ok, c.want)
 		}
+	}
+	// No version: says so, and checks nothing.
+	var got []string
+	run := func(time.Duration, string, ...string) (string, error) {
+		return "command not found", errors.New("exit status 127")
+	}
+	if _, ok := knownBugs(parseConfig(enabled), run, func(status, msg string) { got = append(got, status) }); ok || strings.Join(got, ",") != "WARN" {
+		t.Errorf("%v %q", ok, got)
+	}
+}
+
+func TestVersionOrder(t *testing.T) {
+	v := func(s string) version {
+		x, ok := parseVersion("version " + s)
+		if !ok {
+			t.Fatalf("cannot parse %s", s)
+		}
+		return x
+	}
+	for _, c := range [][2]string{{"24.10.4", "24.10.5"}, {"24.9.1", "24.10.0"}, {"23.4.3", "23.10.0"}, {"9.0.0", "10.0.0"}} {
+		if !v(c[0]).before(v(c[1])) || v(c[1]).before(v(c[0])) {
+			t.Errorf("%s < %s", c[0], c[1])
+		}
+	}
+	if v("25.10.0").before(v("25.10.0")) {
+		t.Error("equal versions")
+	}
+	// Edge releases are read by their numbers.
+	if x := v("25.09.2-edge"); x != (version{25, 9, 2}) {
+		t.Error(x)
 	}
 }
 
