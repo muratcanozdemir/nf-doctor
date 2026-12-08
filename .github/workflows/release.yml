@@ -66,6 +66,44 @@ jobs:
             dist/*.tar.gz
             dist/checksums.txt
             dist/wheels/*.whl
+  # A pull request that raises the Spack package and the EasyBuild easyconfig to the
+  # release, with the sha256 of its source tarball.
+  packaging:
+    needs: [release-please, goreleaser]
+    if: needs.release-please.outputs.created == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      TAG: ${{ needs.release-please.outputs.tag }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+      - name: Raise the versions
+        run: |
+          sha256=$(curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/archive/refs/tags/$TAG.tar.gz" | sha256sum | cut -d' ' -f1)
+          python3 -I packaging/bump.py --version "${TAG#v}" --sha256 "$sha256"
+      - name: Pull request
+        run: |
+          if test -z "$(git status --porcelain)"; then
+            echo "The packages are already at $TAG."
+            exit 0
+          fi
+          branch="packaging-$TAG"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add -A packaging docs/install.md
+          git commit -q -m "chore(packaging): Spack and EasyBuild at ${TAG#v}"
+          git push -q origin "$branch"
+          gh pr create --head "$branch" --title "chore(packaging): Spack and EasyBuild at ${TAG#v}" --body \
+            "Raises the Spack package and the EasyBuild easyconfig to $TAG, with the sha256 of the tag's source tarball.
+
+          GitHub starts no workflow for a pull request that a workflow opened: close and reopen this one to run CI, whose spack and easybuild jobs build $TAG."
+
   # Trusted publishing: PyPI accepts this workflow's OIDC token, no stored secret. Set
   # the repository variable PYPI_PUBLISH to true once the publisher is configured on PyPI
   # (docs/development.md).
