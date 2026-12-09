@@ -54,7 +54,7 @@ EasyBuild's own repositories yet, so use them from a checkout:
 spack repo add nf-doctor/packaging/spack/spack_repo/nf_doctor
 spack install nf-doctor
 
-eb nf-doctor/packaging/easybuild/nf-doctor-0.3.0.eb --robot
+eb nf-doctor/packaging/easybuild/nf-doctor-0.4.0.eb --robot
 ```
 
 ## With Go

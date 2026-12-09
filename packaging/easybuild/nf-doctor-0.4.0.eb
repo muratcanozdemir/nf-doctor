@@ -3,7 +3,7 @@
 easyblock = 'CmdCp'
 
 name = 'nf-doctor'
-version = '0.3.0'
+version = '0.4.0'
 
 homepage = 'https://muratcanozdemir.github.io/nf-doctor/'
 description = """Checks a Slurm site before a Nextflow run, and explains failures after one."""
@@ -12,7 +12,7 @@ toolchain = SYSTEM
 
 source_urls = ['https://github.com/muratcanozdemir/nf-doctor/archive/refs/tags/']
 sources = [{'download_filename': 'v%(version)s.tar.gz', 'filename': SOURCE_TAR_GZ}]
-checksums = ['9ea26e31e2e5e2707997aaf5975a0ce2de6ac470b5cab9035ff5ce0d64b248eb']
+checksums = ['ecb9399041b5d9bf13fb497f609d732846bf0c0d78a6229113283d1d71f67a80']
 
 builddependencies = [('Go', '1.26.10')]
 
