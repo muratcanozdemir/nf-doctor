@@ -144,6 +144,7 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 		used = checkRequests(d, info.config, as, run, report)
 		tasks = d.tasks
 		if d.startErr == "" {
+			checkSelectors(o, info.config, d.log, report)
 			inputs = writeInputs(dir, report)
 		}
 		var skippedImages []string
@@ -151,6 +152,7 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 			info.images, skippedImages = reachedImages(info, d)
 		}
 		images := withConfigContainers(info, d, info.setting("registry"))
+		skippedImages = notPulled(skippedImages, images, info.setting("registry"))
 		fmt.Fprintf(w, "images (pulled on %s, as Nextflow does)\n", host)
 		if o.Images == ImagesReached && len(d.requests) == 0 {
 			report("WARN", "the dry run reached no process, so every image is pulled (-images reached)")
