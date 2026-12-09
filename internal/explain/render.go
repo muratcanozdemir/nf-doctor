@@ -116,6 +116,12 @@ func (r *Report) WriteText(w io.Writer) {
 			}
 		}
 	}
+	for _, i := range r.Idle {
+		fmt.Fprintf(w, "\n%s (job %s) has run %s and used %.1f%% of the CPU time of its %d CPU(s).\n"+
+			"  It may be waiting on a download, a lock or a network mount, or hung. Look at it with\n"+
+			"  `srun --jobid %s --overlap top -bn1` and at the end of .command.log in its work directory.\n",
+			i.Task, i.Job, hms(i.ElapsedSeconds), i.CPUPercent, i.CPUs, i.Job)
+	}
 	if len(r.Suggestions) > 0 {
 		fmt.Fprintln(w, "\nSuggested configuration (replaces the pipeline's setting for these processes,")
 		fmt.Fprintln(w, "including any increase on retry; check it with nf-doctor preflight):")

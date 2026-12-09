@@ -43,6 +43,8 @@ type Report struct {
 	Recovered []Failure `json:"recovered_by_retry,omitempty"`
 	// Jobs still pending, with Slurm's reason.
 	Waiting []Waiting `json:"waiting,omitempty"`
+	// Running jobs that have used almost none of the CPU time they hold.
+	Idle []Idle `json:"idle,omitempty"`
 	// Jobs not finished yet, pending or running.
 	Unfinished  int          `json:"unfinished"`
 	Suggestions []Suggestion `json:"suggestions,omitempty"`
@@ -114,6 +116,16 @@ type Waiting struct {
 	Meaning string `json:"meaning,omitempty"`
 	// The job will not start while the limit or setting stays as it is.
 	NeverStarts bool `json:"never_starts"`
+}
+
+// Idle is a running job that holds CPUs and uses almost none of their time: it
+// may be waiting on a download, a lock or a mount, or hung.
+type Idle struct {
+	Task           string  `json:"task"`
+	Job            string  `json:"job"`
+	ElapsedSeconds int     `json:"elapsed_seconds"`
+	CPUs           int     `json:"cpus"`
+	CPUPercent     float64 `json:"cpu_percent"`
 }
 
 // Suggestion is configuration for a process that ran out of memory or time.
@@ -196,13 +208,16 @@ func Analyze(logPath string, run command.Runner) (*Report, error) {
 	r.attempts = attempts
 
 	var failures, recovered []finding
-	var ok, pending []attempt
+	var ok, pending, running []attempt
 	for i, a := range attempts {
 		e := readEvidence(a.task.workDir)
 		result, cause := diagnose(a.job, e)
 		switch result {
 		case unfinished:
 			r.Unfinished++
+			if longRunning(a) {
+				running = append(running, a)
+			}
 			if a.state == "PENDING" {
 				pending = append(pending, a)
 			}
@@ -235,6 +250,7 @@ func Analyze(logPath string, run command.Runner) (*Report, error) {
 		r.Lost = &Lost{LogEnds: info.ModTime(), Unfinished: r.Unfinished}
 	}
 	r.Waiting = waiting(pending, run)
+	r.Idle = idleJobs(running, run)
 	r.story(log, failures, recovered)
 	// Nextflow can fail a task whose job succeeded, or that never got one: an
 	// output is missing, an input cannot be staged, publishing fails.
@@ -538,4 +554,49 @@ func recoveredByRetry(log runLog, attempts []attempt, i int) bool {
 		h = next
 	}
 	return false
+}
+
+// Idle limits: a job that has run this long and used under this share of the
+// CPU time it holds.
+const (
+	idleAfter = 30 * time.Minute
+	idleBelow = 0.05
+)
+
+func longRunning(a attempt) bool {
+	ran, ok := slurm.Seconds(a.elapsed)
+	return a.state == "RUNNING" && a.cpus >= 1 && ok && time.Duration(ran)*time.Second >= idleAfter
+}
+
+// idleJobs asks sstat for the CPU time of the running jobs: sacct reports none
+// for a job that has not ended. A site that does not answer gets no verdict.
+func idleJobs(running []attempt, run command.Runner) []Idle {
+	if len(running) == 0 {
+		return nil
+	}
+	steps := make([]string, len(running))
+	for i, a := range running {
+		steps[i] = a.id + ".batch"
+	}
+	out, err := run(time.Minute, "sstat", "-n", "-P", "-j", strings.Join(steps, ","), "-o", "JobID,AveCPU")
+	if err != nil {
+		return nil
+	}
+	used := map[string]int{}
+	for line := range strings.SplitSeq(out, "\n") {
+		id, cpu, _ := strings.Cut(line, "|")
+		if secs, ok := slurm.Seconds(cpu); ok {
+			used[strings.TrimSuffix(id, ".batch")] = secs
+		}
+	}
+	var idle []Idle
+	for _, a := range running {
+		secs, known := used[a.id]
+		ran, _ := slurm.Seconds(a.elapsed)
+		share := float64(secs) / float64(ran*a.cpus)
+		if known && share < idleBelow {
+			idle = append(idle, Idle{Task: a.name, Job: a.id, ElapsedSeconds: ran, CPUs: a.cpus, CPUPercent: 100 * share})
+		}
+	}
+	return idle
 }

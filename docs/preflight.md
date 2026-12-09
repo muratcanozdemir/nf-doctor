@@ -84,11 +84,15 @@ Slurm enforces limits (`AccountingStorageEnforce` includes `limits`).
   cannot be found (a repository given by its short name), `withLabel` is not checked, and
   an `INFO` line says so.
 - **Settings that lose.** A selector's setting gives way to one of higher priority without
-  a message. For `cpus`, `memory`, `time` and `queue` written as plain values in your
-  selectors, `preflight` compares them with what the dry run gives each matching process,
+  a message. For `cpus`, `memory`, `time`, `queue`, `clusterOptions` and `container` written as plain
+  values in your selectors, `preflight` compares them with what the dry run gives each matching process,
   and warns when it differs: `withLabel: process_low sets memory = 600 MB, but ALIGN gets
   300 MB`. As above, only selectors in your own files are checked, closures are not, and
   one of your selectors winning over another is not reported.
+- **Configuration files that nobody reads.** Nextflow reads `nextflow.config` of the launch
+  directory and the files given with `-c`. A `custom.config` beside them is ignored without
+  a message. `preflight` warns about each `*.config` file of the launch directory that is
+  neither passed with `-c` nor included by a file that is read.
 - A test profile left on: nf-core test profiles name themselves in
   `params.config_profile_name`, use test data and often cap resources. A `WARN`.
 - **Each process's request.** See below.

@@ -1,6 +1,7 @@
 package explain
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -78,8 +79,53 @@ Dec-09 02:49:05.198 [PublishDir-1] WARN  nextflow.processor.PublishDir - Failed 
 	if !slices.Equal(log.doubleDashed, []string{"profile", "resume"}) {
 		t.Errorf("double-dashed %q", log.doubleDashed)
 	}
+	more := parseLog("x DEBUG nextflow.cli.Launcher - $> nextflow run nf-core/rnaseq --params-file p.yaml --with-report r.html --with_x\n")
+	if !slices.Equal(more.doubleDashed, []string{"params-file", "with-report"}) {
+		t.Errorf("double-dashed %q", more.doubleDashed)
+	}
 	ok := parseLog("x DEBUG nextflow.cli.Launcher - $> nextflow run main.nf -profile test -resume --profile_name x\n")
 	if ok.doubleDashed != nil {
 		t.Errorf("double-dashed %q", ok.doubleDashed)
+	}
+}
+
+func TestIdleRunningJob(t *testing.T) {
+	for _, c := range []struct {
+		name, elapsed, cpus, cpu string
+		idle                     bool
+	}{
+		{"idle", "02:00:00", "4", "00:05:00", true},
+		{"busy", "02:00:00", "4", "06:00:00", false},
+		{"young", "00:10:00", "4", "00:00:05", false},
+		{"sstat gives nothing", "02:00:00", "4", "", false},
+	} {
+		dir := t.TempDir()
+		log := filepath.Join(t.TempDir(), "run.log")
+		line := "x [SLURM] submitted process T > jobId: 5; workDir: " + dir + "\n"
+		if err := os.WriteFile(log, []byte(line), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		r, err := Analyze(log, func(_ time.Duration, name string, _ ...string) (string, error) {
+			if name == "sstat" {
+				if c.cpu == "" {
+					return "", errors.New("sstat: not allowed")
+				}
+				return "5.batch|" + c.cpu, nil
+			}
+			return "5|RUNNING|0:0|1G|08:00:00|" + c.elapsed + "|n1|Unknown||" + c.cpus + "|00:00:00|" + dir, nil
+		})
+		if err != nil {
+			t.Fatal(c.name, err)
+		}
+		if got := len(r.Idle) == 1; got != c.idle {
+			t.Errorf("%s: idle %v, want %v: %+v", c.name, got, c.idle, r.Idle)
+		}
+		if c.idle {
+			var b strings.Builder
+			r.WriteText(&b)
+			if !strings.Contains(b.String(), "1.0% of the CPU time of its 4 CPU(s)") {
+				t.Errorf("%s: %s", c.name, b.String())
+			}
+		}
 	}
 }

@@ -63,7 +63,7 @@ tasks)
   task ok
   cp ok.log first.log; nf cached main.nf --w ok -resume
   expect "out of memory"          1 'Ran out of memory' "withName: 'OOM' \\{ memory = '256 MB' \\}" -- explain oom
-  expect "command not found"      1 'command was not found' -- explain bad
+  expect "command not found"      1 "not on the task's PATH" -- explain bad
   expect "not executable"         1 'could not be executed' -- explain noexec
   expect "tool error"             1 'script exited 3' -- explain exit3
   expect "pre-timeout signal"     1 'SIGUSR2' -- explain slow
@@ -229,12 +229,12 @@ examples)
   cd examples/failures || exit 1
   example() { rm -rf .nextflow* work; timeout 500 nextflow run main.nf --case "$1" </dev/null >"$1.out" 2>&1; nf-doctor explain; }
   expect "example: memory"   1 'Ran out of memory' -- example memory
-  expect "example: command"  1 'command was not found' -- example command
+  expect "example: command"  1 "not on the task's PATH" -- example command
   expect "example: time"     1 'SIGUSR2' -- example time
   expect "example: retry"    0 'succeeded on retry' -- example retry
   # The onError hook runs explain while Nextflow is still finishing.
   on_error() { rm -rf .nextflow* work nf-doctor.txt; timeout 500 nextflow run main.nf --case command -c ../site/on-error.config >/dev/null 2>&1; cat nf-doctor.txt; }
-  expect "example: on error" 0 'command was not found' 'COMMAND \(job [0-9]+\)' -- on_error
+  expect "example: on error" 0 "not on the task's PATH" 'COMMAND \(job [0-9]+\)' -- on_error
   cd ../site || exit 1
   sed -i "s|/shared/apptainer-cache|$D/ex-cache|" nextflow.config
   printf "process HELLO { container 'ubuntu:24.04'; script: 'echo hello' }\nworkflow { HELLO() }\n" > main.nf
@@ -360,6 +360,36 @@ s.socket = c.wrap_socket(s.socket, server_side=True); s.serve_forever()' >server
   fault crlf 'process T { script: """printf "#!/bin/sh\\r\\n" > s.sh; chmod +x s.sh; ./s.sh""" }
   workflow { T() }'
   expect "explain: line endings"    1 'Windows line endings' 'dos2unix' -- explained crlf
+
+  # Errors from the tools themselves, as bash and Nextflow word them.
+  fault notfound 'process T { script: "gghist.R --x" }
+  workflow { T() }'
+  fault toolong 'process T { script: "/bin/echo \$(seq 1 800000) > /dev/null" }
+  workflow { T() }'
+  fault openfiles 'process T { script: "ulimit -n 20; for i in \$(seq 40); do exec {fd}</etc/hostname; done" }
+  workflow { T() }'
+  fault localcpus 'process T { cpus 100000; script: "true" }
+  workflow { T() }' -process.executor=local
+  fault nullprop 'process T { script:
+  def meta = null
+  """echo ${meta.id}""" }
+  workflow { T() }'
+  fault nofunc 'workflow { demo() }'
+  expect "explain: not on PATH"     1 "not on the task's PATH" 'bin/ directory' -- explained notfound
+  expect "explain: argument list"   1 'too many files' -- explained toolong
+  expect "explain: open files"      1 'limit on open files' -- explained openfiles
+  expect "explain: local CPUs"      1 'more than the machine Nextflow runs on' -- explained localcpus
+  expect "explain: null property"   1 'never set' -- explained nullprop
+  expect "explain: no function"     1 'cannot find with those arguments' -- explained nofunc
+
+  # A configuration file beside nextflow.config that nobody passes.
+  mkdir unread
+  printf "process.executor='slurm'\nprocess.cpus = 1\n" > unread/nextflow.config
+  echo "process T { script: 'true'; stub: 'true' }
+  workflow { T() }" > unread/main.nf
+  echo "process.cpus = 2" > unread/custom.config
+  unread() { ( cd unread && preflight -partition main -pipeline main.nf ); }
+  expect "preflight: unread config" 0 'WARN  custom.config is in the launch directory' 'FIX   Pass it with -c custom.config' -- unread
 
   cd profile || exit 1
   expect "preflight: unknown profile" 1 "FAIL  Nextflow cannot load the pipeline: Unknown configuration profile: 'nope'" 'FIX   List them' \

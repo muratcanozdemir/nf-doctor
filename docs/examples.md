@@ -18,7 +18,8 @@ nf-doctor explain
 
 ```
 COMMAND (job 71)
-  A command was not found. Check the container or environment of this process.
+  A program the script runs is not on the task's PATH.
+  Fix: Check that the process's container or environment has it; a script of the pipeline's bin/ directory needs a #! line and the executable bit.
   slurm: FAILED 127:0 on nfd-node1
   .exitcode: 127
   work dir: /shared/alice/ex/failures/work/13/945c0a517a6f0fafbb2087b86c8676

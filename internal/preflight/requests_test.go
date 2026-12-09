@@ -25,7 +25,7 @@ func TestParseTrace(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string][]request{
-		"NFCORE_X:A": {{cpus: 16, memMB: 102400, time: "0-02:00:00"}, {cpus: 16, memMB: 204800, time: "0-04:00:00"}},
+		"NFCORE_X:A": {{cpus: 16, memMB: 102400, time: "0-02:00:00", container: "quay.io/a:1"}, {cpus: 16, memMB: 204800, time: "0-04:00:00"}},
 		"NFCORE_X:B": {{cpus: 1, time: "2-01:00:00", queue: "short", clusterOptions: "--qos=tiny --account lab"}},
 		"C":          {{cpus: 2, memMB: 1536, time: "0-00:30:10"}},
 	}

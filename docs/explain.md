@@ -25,7 +25,8 @@ end of `.command.err` in each work directory, and applies [fixed rules](diagnose
   minutes, `explain` says so and counts the jobs still running unattended.
 - **Outputs not published.** With `publishDir`'s `failOnError` off, Nextflow only warns
   that it could not publish a file and reports success. `explain` reports it as a failure.
-- **`--profile` or `--resume`**, with two dashes, are pipeline parameters, which Nextflow
+- **`--profile`, `--resume`, `--params-file`, `--work-dir`, `--stub-run`, `--ansi-log` or a
+  `--with-...` option**, with two dashes, are pipeline parameters, which Nextflow
   ignores without saying so. `explain` adds a note; it does not change the result.
 - **Quantities.** For memory and time failures, and tasks near a limit, it shows what was
   requested and used: the peak memory from `sacct` (`MaxRSS`, or `.command.trace` when
@@ -57,6 +58,19 @@ end of `.command.err` in each work directory, and applies [fixed rules](diagnose
   2 job(s) are still pending or running.
     HELD (job 32) is pending for JobHeldUser: held by its owner (scontrol release)
   ```
+
+  **Running jobs that do nothing.** A job that has run 30 minutes or more and used under 5%
+  of the CPU time of its CPUs is reported, with how to look at it:
+
+  ```
+  STALL (job 1086) has run 00:31:12 and used 0.0% of the CPU time of its 2 CPU(s).
+    It may be waiting on a download, a lock or a network mount, or hung. Look at it with
+    `srun --jobid 1086 --overlap top -bn1` and at the end of .command.log in its work directory.
+  ```
+
+  The CPU time comes from `sstat`, because `sacct` reports none for a job that has not
+  ended. A site that does not answer `sstat` gets no verdict. A job that waits on I/O by
+  design is also low on CPU, so this is a pointer, not a failure.
 
   Slurm accounting may have no record yet of a job that is held or over a limit, so
   `explain` asks `squeue` about the jobs `sacct` does not know. Otherwise run it again when

@@ -146,6 +146,7 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 		if d.startErr == "" {
 			checkSelectors(o, info.config, d.log, report)
 			checkOverridden(o, info.config, d, report)
+			checkUnreadConfigs(o, report)
 			inputs = writeInputs(dir, report)
 		}
 		var skippedImages []string

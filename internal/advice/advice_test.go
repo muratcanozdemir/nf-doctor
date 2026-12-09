@@ -28,7 +28,7 @@ func TestRules(t *testing.T) {
 		{Nextflow, "Unknown configuration profile: 'nope'", "no profile"},
 		{Nextflow, "Unable to parse config file: '/x/nextflow.config'", "syntax error"},
 		{Nextflow, "A process named 'T' is already defined or included in script: main.nf", "twice"},
-		{Nextflow, "No such variable: ch_report", "not set"},
+		{Nextflow, "No such variable: ch_report", "does not exist at that point"},
 		{Nextflow, "Missing output file(s) `never.txt` expected by process `T`", "did not write"},
 		{Nextflow, "Path value cannot be null", "empty value"},
 		{Nextflow, "Can't stage file https://nonexistent.invalid/a.txt -- reason: nonexistent.invalid", "fetch an input"},
@@ -91,6 +91,38 @@ func TestMessagesFromThreads(t *testing.T) {
 		{Command, ".command.sh: line 2: $'\\r': command not found", "line endings"},
 		{Command, "/usr/bin/env: 'python\\r': No such file or directory", "line endings"},
 		{Command, "/usr/bin/env: ‘bash\\r’: No such file or directory", "line endings"},
+		{Nextflow, "Project `nf-core/nascent` is currently stuck on revision: main -- you need to explicitly specify a revision", "asked for none"},
+		{Nextflow, "ERROR ~ Cannot find version for nf-schema plugin -- plugin versions MUST be specified in offline mode", "cannot fetch the plugins"},
+		{Nextflow, "Process requirement exceeds available CPUs -- req: 164; avail: 112", "more than the machine"},
+		{Nextflow, "ERROR ~ Path string cannot be empty", "is a plain string"},
+		{Nextflow, "Not a valid path value type: groovyx.gpars.dataflow.DataflowBroadcast", "is a plain string"},
+		{Nextflow, "ERROR ~ Cannot get property 'baseName' on null object", "never set"},
+		{Nextflow, "A DataflowVariable can only be assigned once. Use bind() to allow for equal values to be passed", "two different values"},
+		{Nextflow, "Missing process or function demo()", "cannot find"},
+		{Nextflow, "Variable `dbsnp` already defined in the process scope @ line 26, column 29.", "declared twice"},
+		{Nextflow, "UnsupportedClassVersionError: nextflow/lsp/NextflowLanguageServer has been compiled by a more recent version", "newer Java"},
+		{Nextflow, "ERROR ~ The `-entry` option is not supported with the strict syntax", "no -entry"},
+		{Nextflow, "Process exceeded running time limit (8h)", "time directive"},
+		{Task, "RuntimeError: CUDA error: CUDA-capable device(s) is/are busy or unavailable", "GPU"},
+		{Command, "/bin/bash: /usr/bin/ls: Argument list too long", "too many files"},
+		{Task, "samtools: Too many open files", "open files"},
+		{Task, "tar: .: Stale file handle", "network filesystem"},
+		{Command, ".command.sh: line 8: gghist.R: command not found", "PATH"},
+		{Task, "gzip: stdin: unexpected end of file", "cut short"},
+		{Task, "[E::bgzf_read] EOF marker is absent. The input is probably truncated", "cut short"},
+		{Task, "Read data length does not match expected size - bytes read: 4093", "cut short"},
+		{Task, "EXITING because of FATAL ERROR: Genome version: 2.7.4a is INCOMPATIBLE with running STAR version: 2.7.11b", "STAR index"},
+		{Task, "bwa: /lib/x86_64-linux-gnu/libc.so.6: version `GLIBC_2.34' not found", "C library"},
+		{Task, "Input files reference and reads have incompatible contigs: No overlapping contigs found.", "same contigs"},
+		{Nextflow, "ERROR ~ Script compilation error\n - file : main.nf", "syntax error"},
+		{Nextflow, "ERROR ~ Cannot read write-only property: from", "DSL1"},
+		{Nextflow, "ERROR ~ Invalid method invocation `call` with arguments: [barcode01, [HS8]] (java.util.ArrayList) on QC type", "different number"},
+		{Nextflow, "Process `T` declares 2 input channels but 1 were specified", "different number"},
+		{Nextflow, "Exception: Unknown process directive: `path`", "not a directive"},
+		{Nextflow, "ERROR ~ Unknown method invocation `split` on UnixPath type", "method"},
+		{Nextflow, "Process `X` has been already used -- If you need to reuse the same component include it with a different name", "twice"},
+		{Nextflow, "Access to undefined parameter `fasta` -- Initialise it to a default value", "no configuration"},
+		{Nextflow, "ERROR ~ .nextflow/plr/x/nf-validation-1.1.3: Function not implemented", "does not support an operation"},
 		// As copied from a terminal, where the carriage return hid the name.
 		{Command, "': No such file or directory", "line endings"},
 	} {
@@ -99,7 +131,10 @@ func TestMessagesFromThreads(t *testing.T) {
 			t.Errorf("%q: got %v %q, want a cause with %q", c.message, ok, a.Cause, c.cause)
 		}
 	}
-	if a, ok := Command("foo: command not found"); ok {
-		t.Errorf("a missing command is not %q", a.Cause)
+	if a, ok := Task(".command.sh: line 9: syntax error: unexpected end of file"); ok {
+		t.Errorf("a shell syntax error is not %q", a.Cause)
+	}
+	if a, ok := Command(".command.sh: line 2: $'\\r': command not found"); !ok || !strings.Contains(a.Cause, "line endings") {
+		t.Errorf("line endings must win over a missing command: %q", a.Cause)
 	}
 }

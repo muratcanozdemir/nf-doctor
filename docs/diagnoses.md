@@ -32,7 +32,8 @@ gives the same fixes for what stops its checks.
 | `Unknown configuration profile` | No such profile | reproduced |
 | `Unable to parse config file` | Configuration syntax error | reproduced |
 | `is already defined` | Process or workflow defined twice | unit test, text from a real run |
-| `No such variable` or `property` | The code uses an unset variable | unit test, text from a real run |
+| `Variable x already defined` | A variable declared twice in one scope | unit test, text from a real run |
+| `No such variable` or `property` | A variable that does not exist there: typo, other scope, skipped step | unit test, text from a real run |
 | `Missing output file(s)` | A declared output was not written | reproduced |
 | `Path value cannot be null` | Empty value where a file is needed | unit test, text from a real run |
 | `Can't stage file` | An input could not be fetched | unit test, text from a real run |
@@ -46,6 +47,24 @@ gives the same fixes for what stops its checks.
 | `Remote resource not found`, `Cannot find revision` | No such revision or repository | reported |
 | `Could not load nf-core/config` | Institutional profiles not fetched | reported |
 | `Validation of pipeline parameters failed` | Parameter or samplesheet rejected | reported |
+| `Missing process or function` | A name that is not defined or included | reproduced |
+| `Cannot get property 'x' on null object` | A field of a value that was never set | reproduced |
+| `Process requirement exceeds available CPUs` | A request larger than the machine of a local executor | reproduced |
+| `Path string cannot be empty`, `Not a valid path value` | An empty or non-file input | reported |
+| `is currently stuck on revision` | No `-r` given | reported |
+| `plugin versions MUST be specified in offline mode`, `only core plugins` | Plugins cannot be fetched | reported |
+| `A DataflowVariable can only be assigned once` | A value channel bound twice | reported |
+| `UnsupportedClassVersionError` | Java too old for the program | reported |
+| `-entry option is not supported with the strict syntax` | No `-entry` in the strict syntax | reported |
+| `exceeded running time limit` | A task ran past its time directive | reported |
+| `Script compilation error`, `Module compilation error` | A syntax error, described after the message | reported |
+| `Cannot read write-only property: from` | Old (DSL1) `from` syntax | reported |
+| `Invalid method invocation call with arguments`, `declares N input channels but M were specified` | A process called with the wrong inputs | reported |
+| `Unknown process directive` | An input or output outside its section | reported |
+| `Unknown method invocation`, `No signature of method` | A method the value does not have | reported |
+| `has been already used` | A process called twice in one workflow | reported |
+| `Access to undefined parameter` | A parameter nothing sets | reported |
+| `Function not implemented` | The filesystem lacks an operation | reported |
 
 Any other error is quoted without a fix.
 
@@ -92,6 +111,13 @@ the last 40 lines it wrote. The last line that matches names the cause.
 | `UnicodeDecodeError` on byte `0x8b` | A gzip file read as text | reported |
 | `ModuleNotFoundError` | A Python module is missing | reported |
 | `Cannot allocate memory` | A program could not get memory | reported |
+| `Too many open files` | The limit on open files was reached | reproduced |
+| `CUDA error: ... busy or unavailable`, `no CUDA-capable device` | The GPU is taken or missing | reported |
+| `Stale file handle` | A network filesystem dropped a file | reported |
+| `gzip: ... unexpected end of file`, `EOF marker is absent`, `Read data length does not match` | An input file is cut short | reported |
+| `Genome version ... is INCOMPATIBLE with running STAR version` | The STAR index is from another STAR | reported |
+| ``version `GLIBC_x' not found`` | A program needs a newer C library | reported |
+| `incompatible contigs`, `not found in the sequence dictionary` | Reads, reference and intervals disagree | reported |
 | `No space left on device`, `Disk quota exceeded` | Filesystem or quota full | unit test |
 | `failed to connect to the docker API`, `Cannot connect to the Docker daemon` | Docker not available on the node | reproduced with Docker 29.1.3 (the first); the second reported |
 | `container creation failed`, `While making image from oci registry` | Container could not be set up | reported |
@@ -107,6 +133,8 @@ A command that could not be run, exit 126 or 127 included, is searched for these
 | `$'\r': command not found` and similar | Windows line endings | reported |
 | `error while loading shared libraries` | A library is missing | reported |
 | `cannot execute binary file` | Wrong CPU architecture, or an image entrypoint | reported |
+| `Argument list too long` | Too many files on a command line | reproduced |
+| `command not found` | A program is not on the task's `PATH` | reproduced |
 
 ## Jobs not started
 
