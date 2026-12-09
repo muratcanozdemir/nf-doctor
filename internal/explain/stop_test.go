@@ -15,6 +15,8 @@ func TestStopReason(t *testing.T) {
 		{at + "ERROR nextflow.processor.TaskProcessor - Error executing process > 'T'\n\nCaused by:\n  Missing output file(s) `a` expected by process `T`\n\n", "T", "Missing output file(s)"},
 		{at + "ERROR n.processor.TaskPollingMonitor - Unexpected error while finalizing task 'T' - cause: Failed to create publish directory: /proc/nope\n", "T", "Failed to create publish directory"},
 		{at + "ERROR nextflow.cli.Launcher - Unable to parse config file: '/x/nextflow.config'\n\n", "", "Unable to parse config"},
+		{at + "ERROR nextflow.cli.Launcher - Unable to parse config file: '/x/c'\n\n  Cannot read config file include: https://x/a\n\n", "", "Cannot read config file include: https://x/a"},
+		{at + "ERROR nextflow.cli.Launcher - Unable to parse config file: '/x/c'\n\n  Cannot read config file include: https://x/a\nCaused by: javax.net.ssl.SSLHandshakeException: PKIX path building failed: x\n", "", "https://x/a (PKIX path building failed)"},
 		{at + "ERROR nextflow.cli.Launcher - @unknown\nnextflow.exception.WorkflowScriptErrorException: Missing required parameter: --input\n", "", "Missing required parameter"},
 		{at + "ERROR nextflow.cli.Launcher - /no/such.fa\njava.nio.file.NoSuchFileException: /no/such.fa\n", "", "No such file or directory: /no/such.fa"},
 		{at + "ERROR nextflow.extension.OperatorImpl - @unknown\nnextflow.exception.WorkflowScriptErrorException: bad content\n", "", "bad content"},

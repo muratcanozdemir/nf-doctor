@@ -150,7 +150,11 @@ func writeFailure(w io.Writer, f Failure) {
 	if dir == "" {
 		dir = "unknown"
 	}
-	fmt.Fprintf(w, "  slurm: %s %s on %s\n  .exitcode: %s\n  work dir: %s\n", f.State, f.Exit, f.Node, exit, dir)
+	node := " on " + f.Node
+	if f.Node == "" || f.Node == "None assigned" { // the job never started
+		node = ""
+	}
+	fmt.Fprintf(w, "  slurm: %s %s%s\n  .exitcode: %s\n  work dir: %s\n", f.State, f.Exit, node, exit, dir)
 	for _, line := range f.Stderr {
 		fmt.Fprintf(w, "    | %s\n", line)
 	}

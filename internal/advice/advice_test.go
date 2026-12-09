@@ -34,8 +34,12 @@ func TestRules(t *testing.T) {
 		{Nextflow, "Can't stage file https://nonexistent.invalid/a.txt -- reason: nonexistent.invalid", "fetch an input"},
 		{Nextflow, "Failed to create publish directory: /proc/nope", "publish directory"},
 		{Nextflow, "No such file or directory: /shared/alice/no-such.fa", "does not exist"},
+		{Nextflow, "Can't stage file https://localhost:8443/a.txt -- reason: (certificate_unknown) PKIX path building failed: sun.security", "TLS"},
+		{Nextflow, "Cannot read config file include: https://x/a.config (PKIX path building failed)", "TLS"},
+		{Nextflow, "Cannot read config file include: https://x/a.config", "included configuration"},
+		// As Docker 29.1.3 printed it.
+		{Task, "failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct", "Docker"},
 		// As reported.
-		{Nextflow, "PKIX path building failed: unable to find valid certification path", "TLS"},
 		{Nextflow, "Could not load nf-core/config profiles", "institutional"},
 		{Nextflow, "ERROR ~ Validation of pipeline parameters failed!", "rejected a parameter"},
 		{Task, ".command.sh: line 2: /proc/version: Permission denied", "refused access"},
