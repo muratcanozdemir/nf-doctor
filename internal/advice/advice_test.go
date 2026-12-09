@@ -67,3 +67,39 @@ func TestRules(t *testing.T) {
 		}
 	}
 }
+
+// Each message is as people posted it.
+func TestMessagesFromThreads(t *testing.T) {
+	for _, c := range []struct {
+		explain func(string) (Advice, bool)
+		message string
+		cause   string
+	}{
+		{Nextflow, "Process `SVDB_MERGE` input file name collision -- There are multiple input files", "same name"},
+		{Nextflow, "Unable to acquire lock on session with ID 3a2485f9-35c8-4380-9288-2f7a15d1c93b", "session"},
+		{Nextflow, "Unknown config attribute `process.withName:SENTIEON_DEDUP.umi_tag`", "does not exist"},
+		{Nextflow, "Remote resource not found: https://api.github.com/repos/nf-core/rna-seq/contents/main.nf?ref=3.17.0", "no such revision"},
+		{Task, "ln: failed to create symbolic link 'a.txt': Operation not supported", "symbolic links"},
+		{Task, "ln: failed to create symbolic link 'primary-f0-r6-c1-z0.tiff': File exists", "same name"},
+		{Task, "error: the argument '--poly_a' cannot be used multiple times", "twice"},
+		{Task, "UnicodeDecodeError: 'utf-8' codec can't decode byte 0x8b in position 1: invalid start byte", "gzip"},
+		{Task, "ModuleNotFoundError: No module named 'my_model'", "Python module"},
+		{Task, "spades.py: Cannot allocate memory", "memory"},
+		{Command, ".command.sh: line 2: ./s.sh: cannot execute: required file not found", "line endings"},
+		{Command, "bwa: error while loading shared libraries: libz.so.1: cannot open shared object file", "library"},
+		{Command, "/bin/bash: /bin/bash: cannot execute binary file", "architecture"},
+		{Command, ".command.sh: line 2: $'\\r': command not found", "line endings"},
+		{Command, "/usr/bin/env: 'python\\r': No such file or directory", "line endings"},
+		{Command, "/usr/bin/env: ‘bash\\r’: No such file or directory", "line endings"},
+		// As copied from a terminal, where the carriage return hid the name.
+		{Command, "': No such file or directory", "line endings"},
+	} {
+		a, ok := c.explain(c.message)
+		if !ok || !strings.Contains(a.Cause, c.cause) {
+			t.Errorf("%q: got %v %q, want a cause with %q", c.message, ok, a.Cause, c.cause)
+		}
+	}
+	if a, ok := Command("foo: command not found"); ok {
+		t.Errorf("a missing command is not %q", a.Cause)
+	}
+}

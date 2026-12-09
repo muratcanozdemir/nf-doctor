@@ -27,6 +27,8 @@ type Report struct {
 	Incomplete string `json:"incomplete,omitempty"`
 	// Problems before any task ran: Nextflow bugs, image pulls, refused submissions.
 	Launch []LaunchProblem `json:"launch_problems,omitempty"`
+	// Mistakes that fail nothing, such as an option typed as a parameter.
+	Notes []string `json:"notes,omitempty"`
 	// Set when the Nextflow process itself died: its log stops without an end.
 	Lost *Lost `json:"nextflow_lost,omitempty"`
 	// The task whose failure made Nextflow stop the run.
@@ -52,7 +54,7 @@ type Report struct {
 
 // LaunchProblem is a failure before or outside any task.
 type LaunchProblem struct {
-	// nextflow_bug, image_pull, submission_refused or nextflow_error
+	// nextflow_bug, image_pull, submission_refused, publish_failed or nextflow_error
 	Kind    string   `json:"kind"`
 	Message string   `json:"message"`
 	Details []string `json:"details,omitempty"`
@@ -154,6 +156,15 @@ func Analyze(logPath string, run command.Runner) (*Report, error) {
 		}
 		r.Launch = append(r.Launch, p)
 	}
+	if log.unpublished > 0 {
+		r.Launch = append(r.Launch, LaunchProblem{Kind: "publish_failed",
+			Message: fmt.Sprintf("Nextflow could not publish %d file(s) and carried on, so they are missing from the output directory.", log.unpublished),
+			Details: []string{"first: " + log.unpublishedFirst},
+			Fix:     "Check that you can write there from the host that runs Nextflow, and that it has space; the log gives the reason. Then run again with -resume."})
+	}
+	for _, option := range log.doubleDashed {
+		r.Notes = append(r.Notes, fmt.Sprintf("--%s was given with two dashes, which makes it a pipeline parameter that Nextflow ignores: use -%s.", option, option))
+	}
 	if len(log.submitted) == 0 {
 		// An error is why there are no submissions, unless something above says so
 		// already or the run used another executor.
@@ -201,8 +212,14 @@ func Analyze(logPath string, run command.Runner) (*Report, error) {
 			f := finding{attempt: a, evidence: e, cause: cause}
 			// What the task itself said is more specific than its exit code, except
 			// for 126 and 127, which already say what went wrong.
-			if a.state == "FAILED" && !slices.Contains([]string{"", "0", "126", "127"}, e.exitFile) {
-				if found, ok := advice.Task(e.errorText); ok {
+			if a.state == "FAILED" && !slices.Contains([]string{"", "0"}, e.exitFile) {
+				read := advice.Task
+				if e.exitFile == "126" || e.exitFile == "127" {
+					read = advice.Command
+				} else if found, ok := advice.Command(e.errorText); ok {
+					f.cause, f.fix = found.Cause, found.Fix
+				}
+				if found, ok := read(e.errorText); ok {
 					f.cause, f.fix = found.Cause, found.Fix
 				}
 			}

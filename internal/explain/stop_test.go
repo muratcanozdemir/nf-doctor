@@ -3,6 +3,7 @@ package explain
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -62,5 +63,23 @@ func TestTaskAdviceLeavesNotExecutableAlone(t *testing.T) {
 		if len(r.Failures) != 1 || !strings.Contains(r.Failures[0].Cause, want) {
 			t.Errorf("exit %s: %+v", exit, r.Failures)
 		}
+	}
+}
+
+// Lines as Nextflow 25.10.0 wrote them.
+func TestPublishWarningsAndOptions(t *testing.T) {
+	log := parseLog(`Dec-09 02:48:22.880 [main] DEBUG nextflow.cli.Launcher - $> nextflow run main.nf -c mine.config --profile test --resume
+Dec-09 02:49:05.197 [PublishDir-1] DEBUG nextflow.processor.PublishDir - Failed to publish file: /w/o.txt; to: /ro/o.txt [copy] -- attempt: 4; reason: /ro/o.txt
+Dec-09 02:49:05.198 [PublishDir-1] WARN  nextflow.processor.PublishDir - Failed to publish file: /w/o.txt; to: /ro/o.txt [copy] -- See log file for details
+`)
+	if log.unpublished != 1 || log.unpublishedFirst != "/ro/o.txt" {
+		t.Errorf("unpublished %d %q", log.unpublished, log.unpublishedFirst)
+	}
+	if !slices.Equal(log.doubleDashed, []string{"profile", "resume"}) {
+		t.Errorf("double-dashed %q", log.doubleDashed)
+	}
+	ok := parseLog("x DEBUG nextflow.cli.Launcher - $> nextflow run main.nf -profile test -resume --profile_name x\n")
+	if ok.doubleDashed != nil {
+		t.Errorf("double-dashed %q", ok.doubleDashed)
 	}
 }

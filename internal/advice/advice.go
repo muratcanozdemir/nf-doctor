@@ -54,6 +54,14 @@ var nextflow = []rule{
 		"Add the site's certificate to a Java trust store and set NXF_OPTS='-Djavax.net.ssl.trustStore=FILE'; ask your admins for the certificate."),
 	r(`cannot read config file include`, "Nextflow could not read an included configuration file.",
 		"Check the includeConfig path or URL from the host that runs Nextflow; behind a proxy, set HTTPS_PROXY there."),
+	r(`input file name collision`, "Two input files of a task have the same name.",
+		"Look for repeated file names or sample rows in the samplesheet; in your own pipeline, give the inputs different names with stageAs."),
+	r(`unable to acquire lock on session`, "Another Nextflow uses this launch directory's session, or one that was killed still holds it.",
+		"Look for it with `ps -fu $USER | grep nextflow` and in squeue, on every host you launch from, and stop it; or launch from another directory."),
+	r(`unknown config attribute`, "A configuration file or the pipeline reads a setting that does not exist.",
+		"Check the spelling of the setting Nextflow names, and that your configuration is for this pipeline revision."),
+	r(`remote resource not found|cannot find revision`, "The pipeline has no such revision, or the repository name is wrong.",
+		"List its revisions with `nextflow info PIPELINE` and check the name and -r."),
 	r(`unknown configuration profile`, "The pipeline and your configuration define no profile of that name.",
 		"List them with `nextflow config PIPELINE -show-profiles`, for the revision you run."),
 	r(`unable to parse config`, "A configuration file has a syntax error.",
@@ -94,8 +102,34 @@ var task = []rule{
 		"Compare `lscpu` on this node and one where it works; restrict the process to such nodes with a constraint, or use another build."),
 	r(`read-only file system`, "The task wrote to a read-only location, often inside the container.",
 		"Write inside the work directory or TMPDIR, or bind a writable directory with apptainer.runOptions (singularity.runOptions with Singularity)."),
+	r(`ln: failed to create symbolic link .*(operation not supported|operation not permitted)`, "The filesystem of the work directory does not support symbolic links.",
+		"Move the work directory to a filesystem that does, or set process.stageInMode = 'copy'."),
+	r(`ln: failed to create symbolic link .*file exists`, "Two files of the task would have the same name.",
+		"Look for repeated file names among the inputs; in your own pipeline, use stageAs."),
+	r(`cannot be used multiple times|duplicate parameter`, "A tool was given the same option twice.",
+		"Check ext.args and any extra_..._args parameter for an option the pipeline already sets."),
+	r(`UnicodeDecodeError.*byte 0x8b in position 1`, "A gzip-compressed file was read as text.",
+		"Decompress the input this step reads, or give the parameter an uncompressed file."),
+	r(`ModuleNotFoundError: No module named`, "A Python module is missing from the task's container or environment.",
+		"Check the container of this process; your own modules must be in the image or on PYTHONPATH inside it."),
+	r(`cannot allocate memory`, "A program asked for more memory than it could get.",
+		"Raise the process memory, or lower the memory the tool is told to use."),
 	r(`permission denied`, "The task was refused access to a file.",
 		"Check the owner and mode of the path in the message, on the node and inside the container."),
+}
+
+// What the standard error says when a command could not be run at all, which
+// is exit 126 or 127.
+var command = []rule{
+	r(`\$'\\r': command not found|\\r['’]?: No such file or directory|\r: No such file|^['’]: No such file or directory|bad interpreter:.*\^M`, "A script has Windows line endings.",
+		"Convert it with `dos2unix` or `sed -i 's/\\r$//'`, and set git's core.autocrlf to input."),
+	// As bash 5.2 puts it when the interpreter line names no program.
+	r(`cannot execute: required file not found`, "A script's first line names a program that is not there; Windows line endings do this.",
+		"Check the #! line of the script, and its line endings with `file SCRIPT`; convert with `dos2unix`."),
+	r(`error while loading shared libraries`, "A program cannot load a library it needs: its container or environment is incomplete.",
+		"Use another version of the process's container, or install the library it names."),
+	r(`cannot execute binary file`, "The program is built for another CPU architecture, or the image's entrypoint is in the way.",
+		"Compare `uname -m` on the node with the image's architecture, and check for an ENTRYPOINT in the image."),
 }
 
 func match(rules []rule, text string) (Advice, bool) {
@@ -118,6 +152,16 @@ func Nextflow(message string) (Advice, bool) { return match(nextflow, message) }
 func Task(stderr string) (Advice, bool) {
 	for _, line := range slices.Backward(strings.Split(stderr, "\n")) {
 		if a, ok := match(task, line); ok {
+			return a, true
+		}
+	}
+	return Advice{}, false
+}
+
+// Command explains why a command could not be run.
+func Command(stderr string) (Advice, bool) {
+	for _, line := range slices.Backward(strings.Split(stderr, "\n")) {
+		if a, ok := match(command, line); ok {
 			return a, true
 		}
 	}
