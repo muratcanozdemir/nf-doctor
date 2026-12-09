@@ -74,8 +74,14 @@ func parseConfig(out string) map[string]string {
 	return config
 }
 
-// setting returns an apptainer option, or its singularity equivalent.
+// setting returns an option of the container engine the configuration enables,
+// as Nextflow ignores the other's. With neither enabled, either will do.
 func (p pipelineInfo) setting(name string) string {
+	for _, engine := range []string{"apptainer", "singularity"} {
+		if p.config[engine+".enabled"] == "true" {
+			return p.config[engine+"."+name]
+		}
+	}
 	if v := p.config["apptainer."+name]; v != "" {
 		return v
 	}
@@ -157,6 +163,14 @@ func reachedImages(info pipelineInfo, d dryRun) (kept, skipped []string) {
 		}
 	}
 	return kept, skipped
+}
+
+// notPulled drops from the skipped images those pulled after all: the dry run
+// may name one of them with its registry, where inspect did not.
+func notPulled(skipped, pulled []string, registry string) []string {
+	return slices.DeleteFunc(skipped, func(image string) bool {
+		return slices.Contains(pulled, withRegistry(image, registry))
+	})
 }
 
 // simpleName is a process name without the workflows it is called from.

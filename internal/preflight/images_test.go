@@ -2,6 +2,7 @@ package preflight
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -179,5 +180,29 @@ func TestRunWithReachedImages(t *testing.T) {
 				t.Errorf("missing %q in\n%s", w, out.String())
 			}
 		}
+	}
+}
+
+func TestSettingFollowsEnabledEngine(t *testing.T) {
+	config := map[string]string{"apptainer.runOptions": "a", "singularity.runOptions": "s", "apptainer.cacheDir": "/a"}
+	for engine, want := range map[string]string{"": "a", "apptainer": "a", "singularity": "s"} {
+		p := pipelineInfo{config: maps.Clone(config)}
+		if engine != "" {
+			p.config[engine+".enabled"] = "true"
+		}
+		if got := p.setting("runOptions"); got != want {
+			t.Errorf("%q: %q", engine, got)
+		}
+	}
+	p := pipelineInfo{config: map[string]string{"singularity.enabled": "true", "apptainer.cacheDir": "/a"}}
+	if got := p.setting("cacheDir"); got != "" {
+		t.Errorf("the other engine's cacheDir was used: %q", got)
+	}
+}
+
+func TestNotPulled(t *testing.T) {
+	got := notPulled([]string{"biocontainers/fq:1", "biocontainers/salmon:1"}, []string{"quay.io/biocontainers/fq:1"}, "quay.io")
+	if !slices.Equal(got, []string{"biocontainers/salmon:1"}) {
+		t.Errorf("%v", got)
 	}
 }
