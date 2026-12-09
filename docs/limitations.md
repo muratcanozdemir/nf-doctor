@@ -24,7 +24,8 @@ title: Limitations
   - rnaseq: `preflight` pulls every image `nextflow inspect` lists, including those of
     processes the run will not use (Sentieon, Parabricks). The whole check took 85
     minutes, nearly all of it pulling. `-images reached` pulls only those of processes
-    the dry run reached; it has not been timed on rnaseq.
+    the dry run reached: 11 images, and the whole check took 16 minutes. The two were
+    timed on different days, on a developer machine with other work running.
   - The dry run checks the requests of 14 of rnaseq's processes. Stub outputs are empty
     files, so the pipeline drops every sample after trimming, and the other 53 processes
     are reported as not reached. `preflight` names that place: before
@@ -32,8 +33,16 @@ title: Limitations
 - A container set in configuration is taken from the dry run, where container engines
   are off. A configuration that chooses the image by `workflow.containerEngine` would be
   resolved for no engine.
-- Singularity (as opposed to Apptainer) follows the same code path but has not been run.
-- Image pulls from private registries have not been tested.
+- Singularity has been run by hand, not in CI: SingularityCE 4.1.1 (Ubuntu's package),
+  for the image checks and the failed pull and read-only diagnoses.
+- Private registries have been run by hand, not in CI, with Apptainer 1.6.0 against a
+  `registry:2` with password authentication and a self-signed certificate trusted by the
+  nodes: `docker://` and `oras://`, after `apptainer registry login`, and `docker://`
+  with `APPTAINER_DOCKER_USERNAME` and `APPTAINER_DOCKER_PASSWORD`. Hosted registries and
+  credential helpers have not been tried.
+- An untrusted certificate is recognised when Nextflow stages a file or includes a
+  configuration. `file(..., checkIfExists: true)` reports such a URL as missing, and so
+  does `explain`.
 - A retry is matched to the attempt it replaced through Nextflow's log, which names the
   retried attempt and then the new one. When two tasks with the same name are retried at
   the same moment, they are paired in the order the log gives, which could be wrong. Logs

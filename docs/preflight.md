@@ -74,6 +74,15 @@ Slurm enforces limits (`AccountingStorageEnforce` includes `limits`).
   milliseconds or bytes. A `WARN`. Values set by a closure are not looked at.
 - Known Nextflow bugs that your version and configuration would trigger: see
   [below](#known-nextflow-bugs).
+- **Selectors that match nothing.** A misspelled `withName` or `withLabel` is not an error:
+  the process keeps its old settings. A `WARN`, with the likely spelling. `withName` is
+  what Nextflow warns about in the dry run. Nextflow says nothing about `withLabel`, so
+  `preflight` compares it with the labels in the pipeline's scripts and configuration.
+  Only selectors written in the launch directory's `nextflow.config` and the `-c` files
+  are reported, not the pipeline's own or those of files these include: pipelines
+  configure processes a run does not include. When a label is computed, or the sources
+  cannot be found (a repository given by its short name), `withLabel` is not checked, and
+  an `INFO` line says so.
 - A test profile left on: nf-core test profiles name themselves in
   `params.config_profile_name`, use test data and often cap resources. A `WARN`.
 - **Each process's request.** See below.
@@ -203,5 +212,8 @@ linked bash into containers:
 ```groovy
 apptainer.runOptions = '-B /shared/tools/bash-static:/bin/bash'
 ```
+
+With Singularity the setting is `singularity.runOptions`; Nextflow ignores the other
+engine's.
 
 This applies to every container in the run and replaces the bash of images that have one.

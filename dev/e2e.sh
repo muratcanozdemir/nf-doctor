@@ -15,7 +15,7 @@ root() { docker exec $HEAD "$@"; }
 (cd "$ROOT" && CGO_ENABLED=0 go build -trimpath -o .work/nf-doctor ./cmd/nf-doctor)
 docker cp "$ROOT/.work/nf-doctor" $HEAD:/usr/local/bin/
 
-echo "==> cluster setup: short node timeout, QOS, accounts, extra partitions"
+echo "==> cluster setup: short node timeout, preemption, QOS, accounts, extra partitions"
 for n in nfd-node1 nfd-node2; do
   docker exec $n sh -c 'grep -q "^SlurmdTimeout=30" /etc/slurm/slurm.conf || cat >> /etc/slurm/slurm.conf <<C
 SlurmdTimeout=30
@@ -23,10 +23,19 @@ AccountingStorageEnforce=associations,limits,qos
 PartitionName=short Nodes=nfd-node1 MaxTime=00:10:00 State=UP
 PartitionName=limited Nodes=ALL MaxTime=01:00:00 QOS=tiny State=UP
 C'
+  docker exec $n sh -c 'grep -q "^PreemptType" /etc/slurm/slurm.conf || printf "PreemptType=preempt/qos\nPreemptMode=CANCEL\n" >> /etc/slurm/slurm.conf'
+  # A Docker client with no daemon, as a task that asks for Docker finds a node.
+  docker exec $n sh -c 'command -v docker >/dev/null || apt-get install -y -qq docker.io >/dev/null
+systemctl disable --now docker.socket docker containerd >/dev/null 2>&1; rm -f /var/run/docker.sock'
 done
+root sh -c 'command -v javac >/dev/null || apt-get install -y -qq openjdk-21-jdk-headless >/dev/null'
 root sh -c 'sacctmgr -i add qos tiny set MaxWall=5 MaxTRESPerJob=cpu=2 Flags=DenyOnLimit
 sacctmgr -i add account lab
-sacctmgr -i add user alice account=lab qos=normal,tiny defaultqos=normal' >/dev/null || true
+sacctmgr -i add user alice account=lab defaultqos=normal
+sacctmgr -i add qos scavenger
+sacctmgr -i add qos urgent
+sacctmgr -i modify qos urgent set preempt=scavenger
+sacctmgr -i modify user alice set qos=normal,tiny,scavenger,urgent' >/dev/null || true
 root systemctl restart slurmctld
 for n in nfd-node1 nfd-node2; do docker exec $n systemctl restart slurmd; done
 root sh -c 'until [ "$(sinfo -h -p main -t idle -o %D)" = 2 ]; do sleep 2; done'
@@ -52,6 +61,7 @@ root su - alice -c 'until grep -q "Goodbye" /shared/alice/e2e/nodefail.log; do s
 phase nodefail-check
 root sh -c 'until [ "$(sinfo -h -p main -t idle -o %D)" = 2 ]; do sleep 2; done'
 
+echo "==> explain: preemption and deadlines"; phase scheduler
 echo "==> preflight"; phase preflight
 echo "==> preflight: process requests"; phase requests
 echo "==> preflight: job limits"
