@@ -14,7 +14,7 @@ import (
 // specific than the user's. The dry run shows what each process gets, so the
 // user's selectors can be compared with it.
 
-var selectorSetting = regexp.MustCompile(`^process\..*?'with(Label|Name):([^']+)'\.(cpus|memory|time|queue)$`)
+var selectorSetting = regexp.MustCompile(`^process\..*?'with(Label|Name):([^']+)'\.(cpus|memory|time|queue|clusterOptions|container)$`)
 
 type setting struct {
 	kind, selector, name, value string
@@ -62,10 +62,17 @@ func (r request) value(name string) string {
 		}
 		return r.time
 	}
-	if r.queue == "" {
+	field := r.queue
+	switch name {
+	case "clusterOptions":
+		field = r.clusterOptions
+	case "container":
+		field = r.container
+	}
+	if field == "" {
 		return "none"
 	}
-	return r.queue
+	return field
 }
 
 // maxOverridden is how many processes are named for one setting.

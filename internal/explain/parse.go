@@ -50,7 +50,7 @@ var (
 	abortedLine   = regexp.MustCompile(`DEBUG nextflow\.cli\.Launcher - Operation aborted`)
 	publishLine   = regexp.MustCompile(`WARN +nextflow\.processor\.PublishDir - Failed to publish file: .+?; to: (.+?) \[`)
 	commandLine   = regexp.MustCompile(`nextflow\.cli\.Launcher - \$> (.*)`)
-	optionAsParam = regexp.MustCompile(`(?:^| )--(profile|resume)(?:[ =]|$)`)
+	optionAsParam = regexp.MustCompile(`(?:^| )--(profile|resume|params-file|work-dir|stub-run|ansi-log|with-(?:report|trace|timeline|dag|docker|singularity|apptainer|podman|conda|tower|wave))(?:[ =]|$)`)
 	scriptLine    = regexp.MustCompile(`ERROR nextflow\.(?:Session|Nextflow|extension\.[A-Za-z]+) - (.*)`)
 )
 

@@ -29,6 +29,7 @@ type request struct {
 	time           string // Slurm time syntax, "" if none
 	queue          string
 	clusterOptions string
+	container      string
 }
 
 // dryRun is what a stub run of the pipeline revealed.
@@ -289,6 +290,7 @@ func parseTrace(text string) (map[string][]request, []string, map[string]string,
 		}
 		if f[7] != "-" && f[7] != "" {
 			containers[process] = f[7]
+			r.container = f[7]
 		}
 		// The first task of a process stands for all of its tasks.
 		if attempts := requests[process]; len(attempts) == attempt-1 {
