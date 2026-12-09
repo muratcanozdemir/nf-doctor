@@ -40,6 +40,10 @@ gives the same fixes for what stops its checks.
 | missing file | A given file does not exist | reproduced |
 | `PKIX path building failed` | Untrusted TLS certificate | reproduced |
 | `Cannot read config file include` | An included configuration could not be read | reproduced with an untrusted certificate; other causes unit test |
+| `input file name collision` | Two inputs have the same name | reported |
+| `Unable to acquire lock on session` | Another Nextflow holds the session | reported |
+| `Unknown config attribute` | A setting that does not exist is read | reported |
+| `Remote resource not found`, `Cannot find revision` | No such revision or repository | reported |
 | `Could not load nf-core/config` | Institutional profiles not fetched | reported |
 | `Validation of pipeline parameters failed` | Parameter or samplesheet rejected | reported |
 
@@ -83,12 +87,26 @@ the last 40 lines it wrote. The last line that matches names the cause.
 | In the task's output | Cause named | Tested |
 |---|---|---|
 | `Permission denied` | Refused access to a file | reproduced |
+| `ln: failed to create symbolic link` | No symbolic links there, or two files of one name | reported |
+| `cannot be used multiple times`, `duplicate parameter` | A tool got an option twice | reported |
+| `UnicodeDecodeError` on byte `0x8b` | A gzip file read as text | reported |
+| `ModuleNotFoundError` | A Python module is missing | reported |
+| `Cannot allocate memory` | A program could not get memory | reported |
 | `No space left on device`, `Disk quota exceeded` | Filesystem or quota full | unit test |
 | `failed to connect to the docker API`, `Cannot connect to the Docker daemon` | Docker not available on the node | reproduced with Docker 29.1.3 (the first); the second reported |
 | `container creation failed`, `While making image from oci registry` | Container could not be set up | reported |
 | `java.lang.OutOfMemoryError` | Java heap exhausted | reproduced |
 | `Illegal instruction` | The node's CPU lacks an instruction | reported |
 | `Read-only file system` | Wrote to a read-only location | reproduced |
+
+A command that could not be run, exit 126 or 127 included, is searched for these:
+
+| In the task's output | Cause named | Tested |
+|---|---|---|
+| `cannot execute: required file not found` | The `#!` line names no program, as with Windows line endings | reproduced |
+| `$'\r': command not found` and similar | Windows line endings | reported |
+| `error while loading shared libraries` | A library is missing | reported |
+| `cannot execute binary file` | Wrong CPU architecture, or an image entrypoint | reported |
 
 ## Jobs not started
 

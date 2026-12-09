@@ -50,6 +50,9 @@ func Run(o Options, run command.Runner, w io.Writer) (bool, error) {
 // WriteText writes the report for people: what stopped the run, what followed
 // from that, what else failed, and what to change.
 func (r *Report) WriteText(w io.Writer) {
+	for _, note := range r.Notes {
+		fmt.Fprintf(w, "Note: %s\n", note)
+	}
 	for _, p := range r.Launch {
 		fmt.Fprintln(w, p.Message)
 		for _, d := range p.Details {

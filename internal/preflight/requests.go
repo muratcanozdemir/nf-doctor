@@ -42,6 +42,7 @@ type dryRun struct {
 	stopErr    string               // why it stopped early, if it did after some tasks
 	dag        string               // the pipeline's graph, in DOT
 	log        string               // Nextflow's log
+	labels     map[string][]string  // by process name
 }
 
 // maxStops is how many places where the dry run stopped are reported.
@@ -118,6 +119,7 @@ func runDryRun(o Options, dir string, run command.Runner) (dryRun, error) {
 		return d, err
 	}
 	d.tasks = countTasks(string(data))
+	d.labels = traceLabels(string(data))
 	if dot, err := os.ReadFile(dag); err == nil {
 		d.dag = string(dot)
 	}
@@ -235,6 +237,23 @@ func countTasks(trace string) int {
 	return n
 }
 
+// traceLabels reads each process's labels, which the dry run writes into the tag.
+func traceLabels(text string) map[string][]string {
+	labels := map[string][]string{}
+	for line := range strings.SplitSeq(text, "\n") {
+		f := strings.Split(line, "\t")
+		if len(f) != 8 {
+			continue
+		}
+		_, rest, _ := strings.Cut(f[1], "|")
+		kind, _, _ := strings.Cut(rest, "|")
+		if _, list, ok := strings.Cut(kind, ";"); ok && list != "" {
+			labels[f[0]] = strings.Split(list, ",")
+		}
+	}
+	return labels
+}
+
 func parseTrace(text string) (map[string][]request, []string, map[string]string, error) {
 	requests := map[string][]request{}
 	noStub := map[string]bool{}
@@ -248,6 +267,7 @@ func parseTrace(text string) (map[string][]request, []string, map[string]string,
 		process, tag := f[0], f[1]
 		_, rest, _ := strings.Cut(tag, "|")
 		kind, options, _ := strings.Cut(rest, "|")
+		kind, _, _ = strings.Cut(kind, ";") // the labels, which traceLabels reads
 		if kind == "nostub" {
 			noStub[process] = true
 		}

@@ -342,6 +342,25 @@ s.socket = c.wrap_socket(s.socket, server_side=True); s.serve_forever()' >server
   selectors() { ( cd selectors && preflight -partition main -pipeline main.nf ); }
   expect "preflight: selectors"     0 'WARN  withLabel: process_lwo .*Did you mean process_low' 'WARN  withName: ALIGNN .*Did you mean ALIGN' '!withLabel: process_low ' -- selectors
 
+  # A selector of the user's that loses to one of the pipeline's.
+  mkdir -p overridden/pipe overridden/run
+  printf "process ALIGN { label 'process_low'; script: 'true'; stub: 'true' }\nworkflow { ALIGN() }\n" > overridden/pipe/main.nf
+  printf "process.executor='slurm'\nprocess { withName: ALIGN { memory = '100 MB' } }\n" > overridden/pipe/nextflow.config
+  echo "process { withLabel: process_low { memory = '200 MB' } }" > overridden/run/mine.config
+  overridden() { ( cd overridden/run && preflight -partition main -pipeline ../pipe/main.nf -c mine.config ); }
+  expect "preflight: overridden"    0 'WARN  withLabel: process_low sets memory = 200 MB, but ALIGN gets 100 MB' 'FIX   A setting' -- overridden
+
+  # An output Nextflow only warns it did not publish, and an option typed as a parameter.
+  mkdir ro; chmod 555 ro
+  fault unpublished "process T { publishDir '$PWD/ro', mode: 'copy', failOnError: false
+  output: path 'a'
+  script: 'touch a' }
+  workflow { T() }" --resume
+  expect "explain: not published"   1 'could not publish 1 file' 'Note: --resume .*use -resume' -- explained unpublished
+  fault crlf 'process T { script: """printf "#!/bin/sh\\r\\n" > s.sh; chmod +x s.sh; ./s.sh""" }
+  workflow { T() }'
+  expect "explain: line endings"    1 'Windows line endings' 'dos2unix' -- explained crlf
+
   cd profile || exit 1
   expect "preflight: unknown profile" 1 "FAIL  Nextflow cannot load the pipeline: Unknown configuration profile: 'nope'" 'FIX   List them' \
                                         'partition main' -- preflight -partition main -pipeline main.nf -profile nope

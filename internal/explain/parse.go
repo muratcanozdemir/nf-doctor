@@ -25,6 +25,11 @@ type runLog struct {
 	abortedBy   string            // task whose failure stopped the run
 	killedRest  bool              // Nextflow cancelled running tasks when it stopped
 	finished    bool              // Nextflow reached its normal end
+	// Files not published, which Nextflow only warns about, and the first.
+	unpublished      int
+	unpublishedFirst string
+	// Nextflow options typed with two dashes, which makes them parameters.
+	doubleDashed []string
 	// The first reason Nextflow gave for stopping, and the task it concerned.
 	stopTask, stopMessage string
 }
@@ -36,14 +41,17 @@ var (
 	// "[c1/40fd24] NOTE: Process `T (a)` terminated with ... -- Execution is retried (1)"
 	retriedNote = regexp.MustCompile(`\[([0-9a-f]{2}/[0-9a-f]{6})\] NOTE: (?:.*?Process ` + "`" + `(.+?)` + "`" + `)?.* -- Execution is retried`)
 	// "[99/df319e] Re-submitted process > T (a)"
-	resubmitLine = regexp.MustCompile(`\[([0-9a-f]{2}/[0-9a-f]{6})\] Re-submitted process > (.+)`)
-	abortLine    = regexp.MustCompile(`Error executing process > '(.+)'`)
-	pullLine     = regexp.MustCompile(`command: (?:apptainer|singularity) +pull .* (\S+) > /dev/null`)
-	finalizeLine = regexp.MustCompile(`ERROR .* - Unexpected error while finalizing task '(.+?)' - cause: (.+)`)
-	includeLine  = regexp.MustCompile(`Cannot read config file include: [^\r\n]+`)
-	launcherLine = regexp.MustCompile(`ERROR nextflow\.cli\.Launcher - (.*)`)
-	abortedLine  = regexp.MustCompile(`DEBUG nextflow\.cli\.Launcher - Operation aborted`)
-	scriptLine   = regexp.MustCompile(`ERROR nextflow\.(?:Session|Nextflow|extension\.[A-Za-z]+) - (.*)`)
+	resubmitLine  = regexp.MustCompile(`\[([0-9a-f]{2}/[0-9a-f]{6})\] Re-submitted process > (.+)`)
+	abortLine     = regexp.MustCompile(`Error executing process > '(.+)'`)
+	pullLine      = regexp.MustCompile(`command: (?:apptainer|singularity) +pull .* (\S+) > /dev/null`)
+	finalizeLine  = regexp.MustCompile(`ERROR .* - Unexpected error while finalizing task '(.+?)' - cause: (.+)`)
+	includeLine   = regexp.MustCompile(`Cannot read config file include: [^\r\n]+`)
+	launcherLine  = regexp.MustCompile(`ERROR nextflow\.cli\.Launcher - (.*)`)
+	abortedLine   = regexp.MustCompile(`DEBUG nextflow\.cli\.Launcher - Operation aborted`)
+	publishLine   = regexp.MustCompile(`WARN +nextflow\.processor\.PublishDir - Failed to publish file: .+?; to: (.+?) \[`)
+	commandLine   = regexp.MustCompile(`nextflow\.cli\.Launcher - \$> (.*)`)
+	optionAsParam = regexp.MustCompile(`(?:^| )--(profile|resume)(?:[ =]|$)`)
+	scriptLine    = regexp.MustCompile(`ERROR nextflow\.(?:Session|Nextflow|extension\.[A-Za-z]+) - (.*)`)
 )
 
 func parseLog(text string) runLog {
@@ -80,6 +88,17 @@ func parseLog(text string) runLog {
 			log.killedRest = true
 		case strings.Contains(line, "Execution complete -- Goodbye"):
 			log.finished = true
+		}
+		if m := publishLine.FindStringSubmatch(line); m != nil {
+			if log.unpublished == 0 {
+				log.unpublishedFirst = m[1]
+			}
+			log.unpublished++
+		}
+		if m := commandLine.FindStringSubmatch(line); m != nil {
+			for _, o := range optionAsParam.FindAllStringSubmatch(m[1], -1) {
+				log.doubleDashed = append(log.doubleDashed, o[1])
+			}
 		}
 		if m := retryLine.FindStringSubmatch(line); m != nil {
 			log.retried[m[1]] = true

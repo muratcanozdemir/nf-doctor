@@ -29,17 +29,7 @@ var (
 // checkSelectors warns about selectors of the user's files that match nothing.
 // log is the dry run's log.
 func checkSelectors(o Options, config map[string]string, log string, report func(string, string)) {
-	var own strings.Builder
-	for _, file := range append([]string{"nextflow.config"}, o.Configs...) {
-		data, err := os.ReadFile(file)
-		if err == nil {
-			own.Write(data)
-			own.WriteByte('\n')
-		}
-	}
-	yours := func(kind, selector string) bool {
-		return regexp.MustCompile(`with` + kind + `[ \t]*:[ \t]*['"]?` + regexp.QuoteMeta(selector) + `(?:['"{\s]|$)`).MatchString(own.String())
-	}
+	yours := writtenSelectors(o)
 
 	for line := range strings.SplitSeq(log, "\n") {
 		m := unmatchedName.FindStringSubmatch(line)
@@ -71,6 +61,21 @@ func checkSelectors(o Options, config map[string]string, log string, report func
 			continue
 		}
 		report("WARN", unmatched("Label", selector, "label of any process", closest(selector, labels)))
+	}
+}
+
+// writtenSelectors reports whether a selector is written in the user's files.
+func writtenSelectors(o Options) func(kind, selector string) bool {
+	var own strings.Builder
+	for _, file := range append([]string{"nextflow.config"}, o.Configs...) {
+		data, err := os.ReadFile(file)
+		if err == nil {
+			own.Write(data)
+			own.WriteByte('\n')
+		}
+	}
+	return func(kind, selector string) bool {
+		return regexp.MustCompile(`with` + kind + `[ \t]*:[ \t]*['"]?` + regexp.QuoteMeta(selector) + `(?:['"{\s]|$)`).MatchString(own.String())
 	}
 }
 
