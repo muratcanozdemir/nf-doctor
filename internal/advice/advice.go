@@ -49,6 +49,11 @@ var sbatch = []rule{
 
 // What Nextflow says when it stops.
 var nextflow = []rule{
+	// Before the errors it is the reason for: a file not staged, or not included.
+	r(`PKIX path building failed`, "Java does not trust the server's TLS certificate, often because of a site proxy.",
+		"Add the site's certificate to a Java trust store and set NXF_OPTS='-Djavax.net.ssl.trustStore=FILE'; ask your admins for the certificate."),
+	r(`cannot read config file include`, "Nextflow could not read an included configuration file.",
+		"Check the includeConfig path or URL from the host that runs Nextflow; behind a proxy, set HTTPS_PROXY there."),
 	r(`unknown configuration profile`, "The pipeline and your configuration define no profile of that name.",
 		"List them with `nextflow config PIPELINE -show-profiles`, for the revision you run."),
 	r(`unable to parse config`, "A configuration file has a syntax error.",
@@ -65,8 +70,6 @@ var nextflow = []rule{
 		"Check the path or URL from the host that runs Nextflow; behind a proxy, set HTTPS_PROXY there."),
 	r(`failed to (create publish directory|publish file)`, "Nextflow could not write to the publish directory.",
 		"Point --outdir (or publishDir) at a directory you can write to from the host that runs Nextflow."),
-	r(`PKIX path building failed`, "Java does not trust the server's TLS certificate, often because of a site proxy.",
-		"Add the site's certificate to a Java trust store and set NXF_OPTS='-Djavax.net.ssl.trustStore=FILE'; ask your admins for the certificate."),
 	r(`could not load nf-core/config`, "Nextflow could not fetch the nf-core institutional profiles.",
 		"On a host without internet access, copy nf-core/configs locally and pass --custom_config_base DIR."),
 	r(`validation of pipeline parameters failed|samplesheet validation|missing required param`, "The pipeline rejected a parameter or the samplesheet.",
@@ -81,7 +84,7 @@ var task = []rule{
 		"Check `df -h` for the work directory and TMPDIR on the node, then free space or move them."),
 	r(`disk quota exceeded`, "A disk quota was reached.",
 		"Free space, for example old work directories with `nextflow clean`, or ask for a larger quota."),
-	r(`cannot connect to the docker daemon`, "The task needs Docker, which is not running or not open to you on the node.",
+	r(`cannot connect to the docker daemon|failed to connect to the docker API`, "The task needs Docker, which is not running or not open to you on the node.",
 		"On a cluster, enable Apptainer or Singularity instead of Docker, for example with -profile apptainer or singularity."),
 	r(`FATAL:.*(container creation failed|while making image from oci registry)`, "Apptainer or Singularity could not set up the container.",
 		"Point APPTAINER_CACHEDIR and APPTAINER_TMPDIR (or the SINGULARITY ones) to large writable directories; read the FATAL line for the rest."),
@@ -90,7 +93,7 @@ var task = []rule{
 	r(`illegal instruction`, "The program uses CPU instructions this node does not have.",
 		"Compare `lscpu` on this node and one where it works; restrict the process to such nodes with a constraint, or use another build."),
 	r(`read-only file system`, "The task wrote to a read-only location, often inside the container.",
-		"Write inside the work directory or TMPDIR, or bind a writable directory with apptainer.runOptions."),
+		"Write inside the work directory or TMPDIR, or bind a writable directory with apptainer.runOptions (singularity.runOptions with Singularity)."),
 	r(`permission denied`, "The task was refused access to a file.",
 		"Check the owner and mode of the path in the message, on the node and inside the container."),
 }

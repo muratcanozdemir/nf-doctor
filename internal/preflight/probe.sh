@@ -43,7 +43,7 @@ for image; do
   if [ -z "$tool" ]; then echo "FAIL|this node cannot run containers"; break
   elif out=$("$tool" exec $opts "$image" /bin/bash -c true 2>&1); then echo "OK|$name runs here and has /bin/bash"
   elif "$tool" exec $opts "$image" /bin/sh -c true >/dev/null 2>&1; then
-    echo "FAIL|$name has no usable /bin/bash, which Nextflow runs tasks with. Use an image that has it, or bind a static one: apptainer.runOptions = '-B /path/to/bash-static:/bin/bash'"
+    echo "FAIL|$name has no usable /bin/bash, which Nextflow runs tasks with. Use an image that has it, or bind a static one: apptainer.runOptions = '-B /path/to/bash-static:/bin/bash' (singularity.runOptions with Singularity)"
   else echo "FAIL|$name does not run here: $(echo "$out" | tail -n 1)"
   fi
 done

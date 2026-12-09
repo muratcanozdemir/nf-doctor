@@ -38,7 +38,8 @@ gives the same fixes for what stops its checks.
 | `Can't stage file` | An input could not be fetched | unit test, text from a real run |
 | `Failed to create publish directory` | Publish directory not writable | reproduced |
 | missing file | A given file does not exist | reproduced |
-| `PKIX path building failed` | Untrusted TLS certificate | reported |
+| `PKIX path building failed` | Untrusted TLS certificate | reproduced |
+| `Cannot read config file include` | An included configuration could not be read | reproduced with an untrusted certificate; other causes unit test |
 | `Could not load nf-core/config` | Institutional profiles not fetched | reported |
 | `Validation of pipeline parameters failed` | Parameter or samplesheet rejected | reported |
 
@@ -53,7 +54,7 @@ Any other error is quoted without a fix.
 | `Invalid qos`, `invalid partition`, `Invalid feature`, `Invalid generic resource` | That setting does not fit the cluster | unit test, text from a real `sbatch` |
 | `node configuration is not available` | No node is large enough | unit test, text from a real `sbatch` |
 | `Account specification required`, `ClusterName needs to be specified` | Account missing; client not configured | reported |
-| `violates accounting/QOS policy` | Over a limit | reported |
+| `violates accounting/QOS policy` | Over a limit | reproduced |
 
 ## Task failures
 
@@ -65,8 +66,8 @@ Any other error is quoted without a fix.
 | `NODE_FAIL` | The node failed | Retry; tell the admins | reproduced |
 | `CANCELLED` | Cancelled by someone or by Nextflow | Look for an earlier failure | reproduced |
 | `BOOT_FAIL` | The node did not boot | Retry; tell the admins | unit test |
-| `PREEMPTED` | Preempted | Retry, or change partition or QOS | unit test |
-| `DEADLINE` | Missed the job deadline | Change the deadline or request | unit test |
+| `PREEMPTED` | Preempted | Retry, or change partition or QOS | reproduced |
+| `DEADLINE` | Missed the job deadline | Change the deadline or request | reproduced |
 | `No space left on device` | A filesystem filled up | Check work directory and `TMPDIR` | reproduced |
 | `Disk quota exceeded` | Quota reached | Free space | unit test |
 | exit 127 | Command not found | Check the container or environment | reproduced |
@@ -83,11 +84,11 @@ the last 40 lines it wrote. The last line that matches names the cause.
 |---|---|---|
 | `Permission denied` | Refused access to a file | reproduced |
 | `No space left on device`, `Disk quota exceeded` | Filesystem or quota full | unit test |
-| `Cannot connect to the Docker daemon` | Docker not available on the node | reported |
+| `failed to connect to the docker API`, `Cannot connect to the Docker daemon` | Docker not available on the node | reproduced with Docker 29.1.3 (the first); the second reported |
 | `container creation failed`, `While making image from oci registry` | Container could not be set up | reported |
-| `java.lang.OutOfMemoryError` | Java heap exhausted | reported |
+| `java.lang.OutOfMemoryError` | Java heap exhausted | reproduced |
 | `Illegal instruction` | The node's CPU lacks an instruction | reported |
-| `Read-only file system` | Wrote to a read-only location | reported |
+| `Read-only file system` | Wrote to a read-only location | reproduced |
 
 ## Jobs not started
 

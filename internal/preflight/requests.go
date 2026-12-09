@@ -41,6 +41,7 @@ type dryRun struct {
 	startErr   string               // why the pipeline did not start, if it did not
 	stopErr    string               // why it stopped early, if it did after some tasks
 	dag        string               // the pipeline's graph, in DOT
+	log        string               // Nextflow's log
 }
 
 // maxStops is how many places where the dry run stopped are reported.
@@ -103,6 +104,7 @@ func runDryRun(o Options, dir string, run command.Runner) (dryRun, error) {
 	}
 	out, runErr := run(o.DryRunTimeout, "env", args...)
 	logText, _ := os.ReadFile(log)
+	d.log = string(logText)
 	data, err := os.ReadFile(trace)
 	if err != nil {
 		if runErr == nil {
@@ -157,6 +159,9 @@ var noise = regexp.MustCompile(`N E X T F L O W|^Launching |^WARN: |is available
 // or its configuration; other failures, such as no Nextflow at all, are not.
 func loadError(err error) (string, bool) {
 	out := err.Error()
+	if msg := includeFailed.FindString(out); msg != "" {
+		return msg, true
+	}
 	for line := range strings.SplitSeq(out, "\n") {
 		// Parse errors name the line and character further down.
 		if i := strings.Index(line, "Unable to parse config file"); i >= 0 {
@@ -177,6 +182,8 @@ func loadError(err error) (string, bool) {
 	}
 	return "", false
 }
+
+var includeFailed = regexp.MustCompile(`Cannot read config file include: [^\r\n]+`)
 
 var parseAt = regexp.MustCompile(`Unexpected [^\n]*@ line \d+, column \d+`)
 

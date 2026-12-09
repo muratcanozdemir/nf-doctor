@@ -114,6 +114,25 @@ tasks)
   echo "Nextflow runs:"; sed 's/^/  /' times.txt
   ;;
 
+scheduler)
+  # Both need the whole of one node, so they run alone.
+  base_config
+  one_task() { printf "process T { %s }\nworkflow { T() }\n" "$2" > "$1.nf"; }
+  # Pending behind a job that holds the node until the deadline passes.
+  blocker=$(sbatch --parsable -w nfd-node2 --exclusive -t 10 -o /dev/null --wrap 'sleep 600')
+  one_task deadline "time '1 min'; clusterOptions '-w nfd-node2 --deadline=now+150seconds'; script: 'true'"
+  nf deadline deadline.nf
+  expect "DEADLINE state"   1 "job's deadline" 'slurm: DEADLINE' '!None assigned' -- explain deadline
+  scancel "$blocker"
+  one_task preempted "clusterOptions '-w nfd-node2 --exclusive --qos=scavenger'; script: 'sleep 300'"
+  nf preempted preempted.nf & run=$!
+  wait_running nf-T
+  urgent=$(sbatch --parsable -w nfd-node2 --exclusive --qos=urgent -t 2 -o /dev/null --wrap 'sleep 30')
+  wait $run
+  expect "PREEMPTED state"  1 'Preempted by a higher-priority job' 'slurm: PREEMPTED' -- explain preempted
+  scancel "$urgent"
+  ;;
+
 nodefail-start)
   printf "process.executor='slurm'\nprocess.clusterOptions='-w nfd-node2'\n" > pin.config
   base_config
@@ -281,6 +300,47 @@ diagnose)
   expect "explain: unknown profile" 1 'before submitting any job: .*no profile' 'show-profiles' -- explained profile
   expect "explain: missing file"   1 'does not exist on this host' '/no/such.fa' -- explained nofile
   expect "explain: failed hook"    0 'No failed Slurm jobs' -- explained hook
+
+  # Messages first matched as people posted them, here produced.
+  echo 'public class Hog { public static void main(String[] a) { var l = new java.util.ArrayList<byte[]>(); while (true) l.add(new byte[1 << 20]); } }' > Hog.java
+  javac Hog.java
+  fault heap "process T { script: 'java -Xmx32m -cp $PWD Hog' }
+  workflow { T() }"
+  printf "apptainer.enabled=true\napptainer.pullTimeout='5 min'\napptainer.cacheDir='%s/img'\n" "$D" > apptainer.config
+  fault readonly "process T { container 'ubuntu:24.04'; script: 'touch /nfd' }
+  workflow { T() }" -c "$PWD/apptainer.config"
+  echo "docker.enabled=true" > docker.config
+  fault docker "process T { container 'ubuntu:24.04'; script: 'true' }
+  workflow { T() }" -c "$PWD/docker.config"
+  fault qos "process T { time '30 min'; clusterOptions '--qos=tiny'; script: 'true' }
+  workflow { T() }"
+  # A server whose certificate no one signed.
+  openssl req -x509 -newkey rsa:2048 -nodes -days 1 -keyout key.pem -out cert.pem -subj /CN=localhost -addext subjectAltName=DNS:localhost 2>/dev/null
+  python3 -c 'import http.server, ssl
+c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); c.load_cert_chain("cert.pem", "key.pem")
+s = http.server.ThreadingHTTPServer(("localhost", 8443), http.server.SimpleHTTPRequestHandler)
+s.socket = c.wrap_socket(s.socket, server_side=True); s.serve_forever()' >server.log 2>&1 & server=$!
+  sleep 2
+  fault certificate "process T { input: path f
+  script: 'true' }
+  workflow { T(file('https://localhost:8443/cert.pem')) }"
+  echo "includeConfig 'https://localhost:8443/cert.pem'" > include.config
+  fault include "$one
+  workflow { T() }" -c "$PWD/include.config"
+  kill $server
+  expect "explain: Java heap"       1 'Java tool ran out of heap' -- explained heap
+  expect "explain: read-only"       1 'wrote to a read-only location' -- explained readonly
+  expect "explain: no Docker"       1 'task needs Docker' -- explained docker
+  expect "explain: over QOS limit"  1 'violates accounting/QOS policy' 'Fix: See your limits' -- explained qos
+  expect "explain: certificate"     1 'does not trust' 'trustStore' -- explained certificate
+  expect "explain: include, certificate" 1 'Cannot read config file include' 'trustStore' '!syntax error' -- explained include
+
+  # Selectors that match nothing, in the launch directory's configuration.
+  fault selectors "process ALIGN { label 'process_low'; script: 'true'; stub: 'true' }
+  workflow { ALIGN() }"
+  printf "process { withLabel: process_lwo { cpus = 1 }\n withName: 'ALIGNN' { cpus = 1 }\n withLabel: process_low { cpus = 1 } }\n" >> selectors/nextflow.config
+  selectors() { ( cd selectors && preflight -partition main -pipeline main.nf ); }
+  expect "preflight: selectors"     0 'WARN  withLabel: process_lwo .*Did you mean process_low' 'WARN  withName: ALIGNN .*Did you mean ALIGN' '!withLabel: process_low ' -- selectors
 
   cd profile || exit 1
   expect "preflight: unknown profile" 1 "FAIL  Nextflow cannot load the pipeline: Unknown configuration profile: 'nope'" 'FIX   List them' \

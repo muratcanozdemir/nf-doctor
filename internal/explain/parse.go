@@ -40,6 +40,7 @@ var (
 	abortLine    = regexp.MustCompile(`Error executing process > '(.+)'`)
 	pullLine     = regexp.MustCompile(`command: (?:apptainer|singularity) +pull .* (\S+) > /dev/null`)
 	finalizeLine = regexp.MustCompile(`ERROR .* - Unexpected error while finalizing task '(.+?)' - cause: (.+)`)
+	includeLine  = regexp.MustCompile(`Cannot read config file include: [^\r\n]+`)
 	launcherLine = regexp.MustCompile(`ERROR nextflow\.cli\.Launcher - (.*)`)
 	abortedLine  = regexp.MustCompile(`DEBUG nextflow\.cli\.Launcher - Operation aborted`)
 	scriptLine   = regexp.MustCompile(`ERROR nextflow\.(?:Session|Nextflow|extension\.[A-Za-z]+) - (.*)`)
@@ -166,6 +167,11 @@ func stopReason(text string) (task, message string) {
 					return "", "No such file or directory: " + file
 				}
 			}
+			if strings.Contains(m[1], "Unable to parse config file") {
+				if msg := includeError(text); msg != "" {
+					return "", msg
+				}
+			}
 			if msg := strings.TrimSpace(m[1]); msg != "" && !strings.HasPrefix(msg, "@") {
 				return "", msg
 			}
@@ -173,6 +179,17 @@ func stopReason(text string) (task, message string) {
 		}
 	}
 	return "", ""
+}
+
+// includeError is the reason an included configuration file was not read, which
+// Nextflow logs below "Unable to parse config file", or "". An untrusted
+// certificate is only in the stack trace.
+func includeError(text string) string {
+	msg := includeLine.FindString(text)
+	if msg != "" && strings.Contains(text, "PKIX path building failed") {
+		msg += " (PKIX path building failed)"
+	}
+	return msg
 }
 
 // shortHash is how Nextflow names a task in its log: "3b/c6ff1b" for the work
