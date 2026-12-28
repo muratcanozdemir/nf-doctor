@@ -14,6 +14,11 @@ func FuzzParseLog(f *testing.F) {
 		}
 	}
 	f.Add("")
+	// Lines the parser looks for and no log in testdata has: a fuzzer is
+	// unlikely to assemble them by chance.
+	f.Add("[c1/40fd24] NOTE: Process `T (a)` terminated with an error -- Execution is retried (1)")
+	f.Add("[99/df319e] Re-submitted process > T (a)")
+	f.Add("ERROR nextflow.cli.Launcher - boom")
 	f.Fuzz(func(_ *testing.T, text string) {
 		parseLog(text) // must not panic
 	})
