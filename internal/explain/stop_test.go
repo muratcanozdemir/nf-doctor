@@ -129,3 +129,12 @@ func TestIdleRunningJob(t *testing.T) {
 		}
 	}
 }
+
+// A log can be cut off right after the error, with no newline: there is no next
+// line to read.
+func TestStopReasonOnLastLine(t *testing.T) {
+	task, message := stopReason("ERROR nextflow.cli.Launcher - Unknown thing")
+	if task != "" || message != "Unknown thing" {
+		t.Errorf("stopReason = %q, %q", task, message)
+	}
+}
